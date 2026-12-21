@@ -117,7 +117,16 @@ function loadSavedState(): GameState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as GameState;
     if (!parsed || !parsed.settings || !parsed.needs || !parsed.radioRepair) return null;
-    return parsed;
+    const defaults = createFreshState(parsed.mode ?? 'career');
+    return {
+      ...defaults,
+      ...parsed,
+      settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+      needs: { ...defaults.needs, ...parsed.needs },
+      lights: { ...defaults.lights, ...parsed.lights },
+      doors: { ...defaults.doors, ...parsed.doors },
+      workshopLevel: parsed.workshopLevel ?? 1,
+    };
   } catch {
     return null;
   }
@@ -438,11 +447,23 @@ export default function App() {
           break;
         case 'ahwa':
           audioRef.current?.playSfx('click');
+          showToast(
+            ar ? 'أهلاً يا معلم! تشرب إيه النهاردة على القهوة؟' : 'Welcome boss! What can I bring you from the ahwa?',
+            true
+          );
           setActiveModal('coffee');
           break;
         case 'grocery':
+          audioRef.current?.playSfx('click');
+          showToast(ar ? 'اتفضل يا أسطى، كل الطلبات طازة عندنا!' : 'Welcome! Everything is fresh in the shop.', true);
+          setActiveModal('store');
+          break;
         case 'street_vendor':
           audioRef.current?.playSfx('click');
+          showToast(
+            ar ? 'أحلى طبق فول سخن بالزيت الحار يا أسطى! تحب تطلب حاجة؟' : 'Hot foul with flaxseed oil, boss! Need anything?',
+            true
+          );
           setActiveModal('store');
           break;
         case 'fridge':
@@ -451,9 +472,29 @@ export default function App() {
           setActiveModal('kitchen');
           break;
         case 'stove':
-        case 'cabinet':
           audioRef.current?.playSfx('click');
           setActiveModal('kitchen');
+          break;
+        case 'cabinet':
+          audioRef.current?.playSfx('door');
+          setGame((p) => ({ ...p, doors: { ...p.doors, cabinet: !p.doors.cabinet } }));
+          setActiveModal('kitchen');
+          break;
+        case 'window_home':
+          audioRef.current?.playSfx('door');
+          setGame((p) => {
+            const nextOpen = !p.doors.homeWindow;
+            showToast(
+              ar
+                ? nextOpen
+                  ? 'فتحت الشباك، الهوا حلو!'
+                  : 'قفلت الشباك.'
+                : nextOpen
+                ? 'Opened the window for fresh air!'
+                : 'Closed the window.'
+            );
+            return { ...p, doors: { ...p.doors, homeWindow: nextOpen } };
+          });
           break;
         case 'dining':
           audioRef.current?.playSfx('click');
@@ -479,9 +520,30 @@ export default function App() {
               ...p.lights,
               homeLiving: !p.lights.homeLiving,
               homeKitchen: !p.lights.homeKitchen,
-              homeBedroom: !p.lights.homeBedroom,
             },
           }));
+          break;
+        case 'light_bedroom':
+          audioRef.current?.playSfx('switch');
+          setGame((p) => {
+            const nextOn = !p.lights.homeBedroom;
+            showToast(ar ? (nextOn ? 'نوّرت الأوضة.' : 'طفيت نور الأوضة.') : nextOn ? 'Bedroom light on.' : 'Bedroom light off.');
+            return { ...p, lights: { ...p.lights, homeBedroom: nextOn } };
+          });
+          break;
+        case 'tv':
+          audioRef.current?.playSfx('switch');
+          setGame((p) => ({
+            ...p,
+            needs: {
+              ...p.needs,
+              energy: Math.min(100, p.needs.energy + 8),
+              tiredness: Math.max(0, p.needs.tiredness - 10),
+            },
+          }));
+          showToast(
+            ar ? 'اتفرجت شوية على التلفزيون والمسلسل شغّال.. مزاج عالي!' : 'Watched a bit of Egyptian TV and relaxed!'
+          );
           break;
         case 'light_workshop':
           audioRef.current?.playSfx('switch');
@@ -857,11 +919,48 @@ export default function App() {
     }
   }, []);
 
-  // Complete job & pay out reward!
+  // Upgrade workshop level for higher repair payout bonuses
+  const handleUpgradeWorkshop = useCallback(() => {
+    const curr = gameRef.current;
+    if (curr.workshopLevel >= 3) return;
+    const cost = curr.workshopLevel * 450;
+    if (curr.mode !== 'sandbox' && curr.money < cost) {
+      audioRef.current?.playSfx('error');
+      return showToast(t(curr.settings.language, 'notEnoughMoney'));
+    }
+    const nextLevel = curr.workshopLevel + 1;
+    audioRef.current?.playSfx('coin');
+    audioRef.current?.playSfx('success');
+    setGame((prev) => {
+      const nextState: GameState = {
+        ...prev,
+        money: prev.mode === 'sandbox' ? prev.money : prev.money - cost,
+        workshopLevel: nextLevel,
+      };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+    showToast(
+      lang === 'ar-eg'
+        ? `مبروك! طوّرت الورشة لمستوى ${nextLevel} وأجرك زاد +${(nextLevel - 1) * 20}%!`
+        : `Workshop upgraded to Level ${nextLevel}! Repair bonus +${(nextLevel - 1) * 20}%!`,
+      true
+    );
+    pushNotification(
+      'تطوير الورشة',
+      'Workshop Upgraded',
+      `ورشتك وصلت مستوى ${nextLevel}.`,
+      `Your workshop is now Level ${nextLevel}.`,
+      'repair'
+    );
+  }, [lang, saveToDisk, showToast, pushNotification]);
+
+  // Complete job & pay out reward (with workshop level bonus)!
   const handleCompleteJob = useCallback(() => {
     const curr = gameRef.current;
     const job = curr.jobs.find((j) => j.id === curr.activeJobId);
-    const reward = job ? job.rewardEgp : 240;
+    const baseReward = job ? job.rewardEgp : 240;
+    const reward = Math.round(baseReward * (1 + (curr.workshopLevel - 1) * 0.2));
     const repGain = job ? job.reputationReward : 15;
     audioRef.current?.playSfx('coin');
     audioRef.current?.playSfx('success');
@@ -1074,6 +1173,8 @@ export default function App() {
           notifications={game.notifications}
           jobs={game.jobs}
           activeJobId={game.activeJobId}
+          workshopLevel={game.workshopLevel}
+          onUpgradeWorkshop={handleUpgradeWorkshop}
           onSelectJob={(jobId) => {
             setGame((p) => ({ ...p, activeJobId: jobId, radioRepair: createInitialRadioRepairState() }));
             setActiveModal('none');

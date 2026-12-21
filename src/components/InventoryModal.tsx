@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Backpack, X, Wrench, Utensils, Coffee, Sofa, Cpu, Sparkles } from 'lucide-react';
+import { ItemVisual } from './ItemVisual';
 import { ALL_ITEMS_BY_ID } from '../data/catalog';
 import { t } from '../data/i18n';
 import { InventoryCategory, InventoryItem, Language, PlacedFurniture } from '../types';
@@ -89,6 +90,7 @@ export function InventoryModal({
                     key={entry.id}
                     className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#11243f] border border-white/10"
                   >
+                    <ItemVisual icon={def.icon} color={def.color} size={44} />
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-bold text-[#fef3c7] truncate">
                         {isRtl ? def.nameAr : def.nameEn}

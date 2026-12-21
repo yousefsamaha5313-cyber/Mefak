@@ -127,16 +127,23 @@ export function GameHUD({
   };
 
   const needBar = (label: string, val: number, color: string) => (
-    <div className="flex items-center gap-1.5 min-w-[78px]">
-      <span className="text-[10px] font-bold text-[#dce6f2] w-10 truncate">{label}</span>
+    <div className="flex items-center gap-1.5 min-w-[92px]">
+      <span className="text-[10px] font-bold text-[#dce6f2] w-11 truncate">{label}</span>
       <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
         <div
-          className="h-full transition-transform duration-150 origin-left"
+          className={`h-full transition-all duration-150 ${isRtl ? 'origin-right ml-auto' : 'origin-left'}`}
           style={{ width: `${Math.max(0, Math.min(100, val))}%`, backgroundColor: color }}
         />
       </div>
+      <span className="font-num text-[9px] text-white/75 w-6 text-end">{Math.round(val)}</span>
     </div>
   );
+
+  const hungerColor = needs.hunger < 25 ? '#ef4444' : '#f59e0b';
+  const thirstColor = needs.thirst < 25 ? '#ef4444' : '#38bdf8';
+  const energyColor = needs.energy < 25 ? '#ef4444' : '#4ade80';
+  const tiredColor = needs.tiredness > 75 ? '#ef4444' : needs.tiredness > 45 ? '#f59e0b' : '#2dd4bf';
+  const healthColor = needs.health < 35 ? '#ef4444' : '#a3e635';
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-3.5">
@@ -164,14 +171,25 @@ export function GameHUD({
             <span className="mx-1.5 text-white/30">·</span>
             <span>{objectiveText}</span>
           </div>
+
+          {/* Mobile compact 5-needs readout */}
+          <div className="flex sm:hidden items-center gap-2 bg-[#0a1628]/88 border border-white/12 rounded-lg px-2 py-1 text-[10px] font-num font-bold">
+            <span style={{ color: hungerColor }}>{t(lang, 'needsHunger').slice(0, 2)} {Math.round(needs.hunger)}</span>
+            <span style={{ color: thirstColor }}>{t(lang, 'needsThirst').slice(0, 2)} {Math.round(needs.thirst)}</span>
+            <span style={{ color: energyColor }}>{t(lang, 'needsEnergy').slice(0, 2)} {Math.round(needs.energy)}</span>
+            <span style={{ color: tiredColor }}>{t(lang, 'needsTiredness').slice(0, 2)} {Math.round(needs.tiredness)}</span>
+            <span style={{ color: healthColor }}>{t(lang, 'needsHealth').slice(0, 2)} {Math.round(needs.health)}</span>
+          </div>
         </div>
 
-        {/* Top End: Needs Compact Bars + Quick Utility Buttons */}
+        {/* Top End: Needs Compact Bars (all 5) + Quick Utility Buttons */}
         <div className="flex items-start gap-2 pointer-events-auto">
           <div className="hidden sm:flex flex-col gap-1 bg-[#0a1628]/90 border border-white/12 rounded-xl px-3 py-1.5">
-            {needBar(t(lang, 'needsHunger'), needs.hunger, needs.hunger < 25 ? '#ef4444' : '#f59e0b')}
-            {needBar(t(lang, 'needsThirst'), needs.thirst, needs.thirst < 25 ? '#ef4444' : '#38bdf8')}
-            {needBar(t(lang, 'needsEnergy'), needs.energy, needs.energy < 25 ? '#ef4444' : '#4ade80')}
+            {needBar(t(lang, 'needsHunger'), needs.hunger, hungerColor)}
+            {needBar(t(lang, 'needsThirst'), needs.thirst, thirstColor)}
+            {needBar(t(lang, 'needsEnergy'), needs.energy, energyColor)}
+            {needBar(t(lang, 'needsTiredness'), needs.tiredness, tiredColor)}
+            {needBar(t(lang, 'needsHealth'), needs.health, healthColor)}
           </div>
 
           <div className="flex items-center gap-1.5">

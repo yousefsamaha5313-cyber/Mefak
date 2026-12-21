@@ -1,4 +1,5 @@
-import { Coffee, X, Droplets, Flame } from 'lucide-react';
+import { Coffee, X } from 'lucide-react';
+import { ItemVisual } from './ItemVisual';
 import { COFFEE_MENU } from '../data/catalog';
 import { t } from '../data/i18n';
 import { GameMode, Language, StoreItemDef } from '../types';
@@ -49,18 +50,7 @@ export function CoffeeShopModal({ lang, mode, money, onBuyDrink, onClose }: Coff
                 key={drink.id}
                 className="flex items-center gap-3 p-3 rounded-xl bg-[#2c1912] border border-[#f5a623]/20"
               >
-                <div
-                  className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border border-white/15"
-                  style={{ backgroundColor: drink.color }}
-                >
-                  {drink.icon === 'water' ? (
-                    <Droplets className="w-6 h-6 text-white" />
-                  ) : drink.icon === 'sahlab' ? (
-                    <Flame className="w-6 h-6 text-[#78350f]" />
-                  ) : (
-                    <Coffee className="w-6 h-6 text-[#fef3c7]" />
-                  )}
-                </div>
+                <ItemVisual icon={drink.icon} color={drink.color} size={50} />
 
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-bold text-[#fef3c7] truncate">

@@ -9,6 +9,7 @@ import {
   Plus,
   Minus,
 } from 'lucide-react';
+import { ItemVisual } from './ItemVisual';
 import { STORE_ITEMS } from '../data/catalog';
 import { t } from '../data/i18n';
 import { GameMode, Language, StoreCategory, StoreItemDef } from '../types';
@@ -112,12 +113,7 @@ export function StoreModal({
                 className="flex flex-col justify-between p-3.5 rounded-xl bg-[#11243f] border border-white/10"
               >
                 <div className="flex items-start gap-3">
-                  <div
-                    className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border border-white/15"
-                    style={{ backgroundColor: item.color }}
-                  >
-                    <ShoppingBag className="w-5 h-5 text-white drop-shadow" />
-                  </div>
+                  <ItemVisual icon={item.icon} color={item.color} size={52} />
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-[#fef3c7] leading-snug">
                       {isRtl ? item.nameAr : item.nameEn}

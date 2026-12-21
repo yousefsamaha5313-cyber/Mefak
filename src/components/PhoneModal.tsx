@@ -35,6 +35,8 @@ interface PhoneModalProps {
   notifications: GameNotification[];
   jobs: RepairJob[];
   activeJobId: string;
+  workshopLevel: number;
+  onUpgradeWorkshop: () => void;
   onSelectJob: (jobId: string) => void;
   onOpenStore: () => void;
   onOpenInventory: () => void;
@@ -53,6 +55,8 @@ export function PhoneModal({
   notifications,
   jobs,
   activeJobId,
+  workshopLevel,
+  onUpgradeWorkshop,
   onSelectJob,
   onOpenStore,
   onOpenInventory,
@@ -187,6 +191,50 @@ export function PhoneModal({
 
                 {subApp === 'jobs' && (
                   <div className="flex flex-col gap-2.5">
+                    {/* Workshop Upgrade Card */}
+                    {(() => {
+                      const isMax = workshopLevel >= 3;
+                      const cost = workshopLevel * 450;
+                      const bonusPct = (workshopLevel - 1) * 20;
+                      const nextBonusPct = workshopLevel * 20;
+                      const canAfford = mode === 'sandbox' || money >= cost;
+                      return (
+                        <div className="p-3 rounded-xl bg-[#1a2c47] border border-[#f5a623]/55">
+                          <div className="flex items-center justify-between text-xs font-bold">
+                            <span className="text-[#fbbf24]">
+                              {isRtl ? `تطوير الورشة — مستوى ${workshopLevel}/3` : `Workshop Level ${workshopLevel}/3`}
+                            </span>
+                            <span className="font-num text-[#4ade80]">+{bonusPct}%</span>
+                          </div>
+                          <p className="text-[11px] text-[#cbd5e1] mt-1">
+                            {isMax
+                              ? isRtl
+                                ? 'ورشتك متطورة للآخر! بتكسب أعلى أجر على كل جهاز.'
+                                : 'Max level reached! Earning peak payout bonus.'
+                              : isRtl
+                              ? `كبّر الورشة عشان تاخد +${nextBonusPct}% مكافأة على كل تصليح.`
+                              : `Upgrade for +${nextBonusPct}% bonus pay on every repair job.`}
+                          </p>
+                          {!isMax && (
+                            <button
+                              type="button"
+                              disabled={!canAfford}
+                              onClick={onUpgradeWorkshop}
+                              className={`mt-2 w-full py-1.5 rounded-lg text-[11px] font-extrabold transition-colors ${
+                                canAfford
+                                  ? 'bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] cursor-pointer'
+                                  : 'bg-white/10 text-white/40 cursor-not-allowed'
+                              }`}
+                            >
+                              {isRtl
+                                ? `طوّر الورشة (${mode === 'sandbox' ? 'مجاني' : `${cost} ${t(lang, 'egp')}`})`
+                                : `Upgrade (${mode === 'sandbox' ? 'Free' : `${cost} ${t(lang, 'egp')}`})`}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {jobs.map((job) => {
                       const active = job.id === activeJobId;
                       return (

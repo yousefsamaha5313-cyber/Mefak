@@ -52,6 +52,8 @@ export interface WorldHandles {
     homeFront: THREE.Group;
     workshopFront: THREE.Group;
     fridge: THREE.Group;
+    cabinet: THREE.Group;
+    homeWindow: THREE.Group;
   };
   windowGlowMeshes: THREE.Mesh[];
   npcs: NpcActor[];
@@ -368,9 +370,18 @@ export function buildEgyptianWorld(
     mesh: fridgeBase,
   });
 
-  // Kitchen counter + cabinet
+  // Kitchen counter + animated cabinet doors
   addBox(2.4, 0.9, 0.78, -12.6, 0.18, -9.35, benchMat, true);
   const counterTop = addBox(2.46, 0.08, 0.84, -12.6, 1.08, -9.35, whiteMat, false, false);
+  const cabinetDoorPivot = new THREE.Group();
+  cabinetDoorPivot.position.set(-13.15, 0.24, -8.94);
+  const cabLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.74, 0.06), walnutMat);
+  cabLeaf.position.set(0.48, 0.37, 0);
+  const cabKnob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9, roughness: 0.2 }));
+  cabKnob.position.set(0.84, 0.48, 0.05);
+  cabinetDoorPivot.add(cabLeaf, cabKnob);
+  worldGroup.add(cabinetDoorPivot);
+
   // Stove with 4 burners
   const stove = addBox(0.92, 0.92, 0.78, -10.85, 0.18, -9.35, darkMetalMat, true);
   for (let bx = -0.22; bx <= 0.23; bx += 0.44) {
@@ -391,6 +402,20 @@ export function buildEgyptianWorld(
     pos: new THREE.Vector3(-12.6, 1.1, -8.7),
     radius: 2.1,
     mesh: counterTop,
+  });
+
+  // Animated Home Window facing the street
+  const winPivot = new THREE.Group();
+  winPivot.position.set(-7.58, 1.65, -6.2);
+  const winShutter = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.95), tealMat);
+  winShutter.position.set(0, 0, 0.475);
+  winPivot.add(winShutter);
+  worldGroup.add(winPivot);
+  interactives.push({
+    prompt: { id: 'window_home', labelAr: 'شباك الصالة (افتح/اقفل)', labelEn: 'Living Room Window', actionType: 'window_home', icon: 'door', distance: 0 },
+    pos: new THREE.Vector3(-7.9, 1.4, -5.8),
+    radius: 2.1,
+    mesh: winPivot,
   });
 
   // Dining table
@@ -419,6 +444,15 @@ export function buildEgyptianWorld(
     mesh: bedFrame,
   });
 
+  // Separate bedroom light switch plaque
+  const bedSw = addBox(0.08, 0.24, 0.16, -15.28, 1.35, -2.9, whiteMat, false, false);
+  interactives.push({
+    prompt: { id: 'light_bedroom', labelAr: 'مفتاح نور الأوضة', labelEn: 'Bedroom Light Switch', actionType: 'light_bedroom', icon: 'lamp', distance: 0 },
+    pos: new THREE.Vector3(-14.7, 1.3, -2.9),
+    radius: 1.9,
+    mesh: bedSw,
+  });
+
   // --- BATHROOM SINK CORNER (West center) ---
   const sink = addBox(0.68, 0.88, 0.52, -14.95, 0.18, -4.6, whiteMat, true);
   interactives.push({
@@ -440,6 +474,22 @@ export function buildEgyptianWorld(
 
   // Coffee table in living room
   addBox(1.15, 0.4, 0.65, -10.2, 0.18, -2.55, walnutMat, true);
+
+  // Living room TV console
+  addBox(1.5, 0.52, 0.45, -10.2, 0.18, -4.45, darkMetalMat, true);
+  const tvScreen = new THREE.Mesh(
+    new THREE.BoxGeometry(1.18, 0.7, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x1d4ed8, emissiveIntensity: 0.28, roughness: 0.2 })
+  );
+  tvScreen.position.set(-10.2, 1.12, -4.45);
+  worldGroup.add(tvScreen);
+  windowGlowMeshes.push(tvScreen);
+  interactives.push({
+    prompt: { id: 'tv', labelAr: 'التلفزيون', labelEn: 'Television', actionType: 'tv', icon: 'tv', distance: 0 },
+    pos: new THREE.Vector3(-10.2, 1.0, -3.7),
+    radius: 2.2,
+    mesh: tvScreen,
+  });
 
   // =========================================================================
   // 3. EAST SIDE — ELECTRONICS WORKSHOP "ورشة مِفَك" (X: +7.4 to +15.4, Z: -9.5 to -0.5)
@@ -722,6 +772,60 @@ export function buildEgyptianWorld(
   fWsLamp.position.set(14.1, 1.1, -4.1);
   regFurn('furn_ws_lamp', fWsLamp);
 
+  // New Buyable Furniture & Workshop Upgrades
+  const fBedDeluxe = new THREE.Group();
+  const bdBase = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.52, 2.38), new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.45 }));
+  bdBase.position.y = 0.26;
+  const bdBlanket = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.16, 1.4), new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.85 }));
+  bdBlanket.position.set(0, 0.58, -0.35);
+  fBedDeluxe.add(bdBase, bdBlanket);
+  fBedDeluxe.position.set(-14.15, 0.18, -1.25);
+  regFurn('furn_bed_deluxe', fBedDeluxe);
+
+  const fChairs = new THREE.Group();
+  [-1.0, 1.0].forEach((dx) => {
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.48, 0.45), walnutMat);
+    ch.position.set(-12.2 + dx, 0.42, -6.4);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.45), walnutMat);
+    back.position.set(-12.2 + dx * 1.18, 0.84, -6.4);
+    fChairs.add(ch, back);
+  });
+  regFurn('furn_dining_table', fChairs);
+
+  const fArt = new THREE.Group();
+  const artFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 1.65), new THREE.MeshStandardMaterial({ color: 0xb45309, metalness: 0.5, roughness: 0.35 }));
+  const artCanvas = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.85, 1.45), new THREE.MeshStandardMaterial({ map: textures.egyptianRug, roughness: 0.6 }));
+  fArt.add(artFrame, artCanvas);
+  fArt.position.set(-15.26, 2.05, -4.2);
+  regFurn('furn_wall_art', fArt);
+
+  const fToolbox = new THREE.Group();
+  const tb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.3, 0.32), new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.55, roughness: 0.35 }));
+  tb.position.y = 0.15;
+  fToolbox.add(tb);
+  fToolbox.position.set(13.6, 1.1, -3.7);
+  regFurn('furn_ws_toolbox', fToolbox);
+
+  const fPsu = new THREE.Group();
+  const psuBody = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.46), new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.4, metalness: 0.35 }));
+  psuBody.position.y = 0.14;
+  const psuScreen = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.09, 0.18), new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 0.9 }));
+  psuScreen.position.set(-0.22, 0.18, 0);
+  fPsu.add(psuBody, psuScreen);
+  fPsu.position.set(13.85, 1.1, -6.0);
+  regFurn('furn_ws_bench_pro', fPsu);
+
+  // Overhead Egyptian festival string lights across the street
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.85 });
+  [-10, -2, 6, 14].forEach((sz) => {
+    for (let i = -3; i <= 3; i++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), bulbMat);
+      const sag = Math.cos((i / 3) * (Math.PI / 2)) * 0.55;
+      b.position.set(i * 2.1, 6.2 - sag, sz);
+      worldGroup.add(b);
+    }
+  });
+
   // =========================================================================
   // 6. LIVING NEIGHBORS (NPCs) & PASSING EGYPTIAN TRAFFIC
   // =========================================================================
@@ -795,6 +899,29 @@ export function buildEgyptianWorld(
   makeCar(0x1e40af, 1.95, 22, true, -1, 4.6);    // Blue sedan
   makeCar(0xe5e7eb, -3.1, -13.5, false, 1, 0);   // Parked white car on edge
 
+  // Classic Egyptian Tok-Tok / Motorcycle passing through the street
+  const makeTokTok = (x: number, z: number, dir: number, speed: number) => {
+    const g = new THREE.Group();
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.65, 1.85), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }));
+    chassis.position.y = 0.48;
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 1.75), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 }));
+    canopy.position.set(0, 1.48, -0.05);
+    const frontPost = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.68, 0.25), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5 }));
+    frontPost.position.set(0, 1.05, 0.72);
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 1.0 }));
+    hl.position.set(0, 0.75, 0.95);
+    g.add(chassis, canopy, frontPost, hl);
+    g.position.set(x, 0, z);
+    if (dir < 0) g.rotation.y = Math.PI;
+    worldGroup.add(g);
+    vehicles.push({ group: g, zMin: -44, zMax: 44, speed, dir });
+  };
+  makeTokTok(0.45, -8, 1, 6.1);
+
+  // Standing Street Vendor beside Foul Cart & Ahwa Waiter
+  makeNpc(0x991b1b, -5.5, 10.6, 10.4, 10.8, 0.08);
+  makeNpc(0xf59e0b, 6.6, 5.5, 5.0, 6.2, 0.22);
+
   // =========================================================================
   // 7. RAIN WEATHER PARTICLE SYSTEM
   // =========================================================================
@@ -859,6 +986,8 @@ export function buildEgyptianWorld(
       homeFront: homeDoorPivot,
       workshopFront: wsDoorPivot,
       fridge: fridgeDoorPivot,
+      cabinet: cabinetDoorPivot,
+      homeWindow: winPivot,
     },
     windowGlowMeshes,
     npcs,
@@ -877,6 +1006,8 @@ export function buildEgyptianWorld(
       homeDoorPivot.rotation.y = THREE.MathUtils.damp(homeDoorPivot.rotation.y, doors.homeFront ? 1.45 : 0, 6, dt);
       wsDoorPivot.rotation.y = THREE.MathUtils.damp(wsDoorPivot.rotation.y, doors.workshopFront ? -1.45 : 0, 6, dt);
       fridgeDoorPivot.rotation.y = THREE.MathUtils.damp(fridgeDoorPivot.rotation.y, doors.fridge ? -1.35 : 0, 7, dt);
+      cabinetDoorPivot.rotation.y = THREE.MathUtils.damp(cabinetDoorPivot.rotation.y, doors.cabinet ? -1.35 : 0, 7, dt);
+      winPivot.rotation.y = THREE.MathUtils.damp(winPivot.rotation.y, doors.homeWindow ? -1.25 : 0, 6, dt);
     },
     applyFurniture: (placed: PlacedFurniture[]) => {
       furnitureMeshes.forEach((mesh) => {

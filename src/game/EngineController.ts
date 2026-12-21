@@ -177,7 +177,35 @@ export class MefakEngine {
     benchFill.position.set(-2.4, 1.4, -2.2);
     this.benchRadio = buildVintageRadio(this.textures);
     this.benchRadio.root.position.set(0, 0.02, 0);
-    this.workbenchStage.add(deskSlab, repairMat, backWall, benchKey, benchFill, this.benchRadio.root);
+
+    // Physical magnetic screw/parts tray & ambient repair tools on the bench
+    const trayMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.9, roughness: 0.25 });
+    const trayBase = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.62), trayMat);
+    trayBase.position.set(-1.62, -0.84, 0.45);
+    const trayLip = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.09, 0.66), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 }));
+    trayLip.position.set(-1.62, -0.85, 0.45);
+    const benchDmm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.85), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 }));
+    benchDmm.position.set(1.65, -0.8, 0.35);
+    benchDmm.rotation.y = -0.25;
+    const benchDmmScreen = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.24), new THREE.MeshStandardMaterial({ color: 0x86efac, emissive: 0x22c55e, emissiveIntensity: 0.45 }));
+    benchDmmScreen.position.set(1.61, -0.72, 0.12);
+    benchDmmScreen.rotation.y = -0.25;
+    const spareCapProp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.18, 14), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.3, metalness: 0.3 }));
+    spareCapProp.position.set(-1.55, -0.76, 0.45);
+
+    this.workbenchStage.add(
+      deskSlab,
+      repairMat,
+      backWall,
+      benchKey,
+      benchFill,
+      trayLip,
+      trayBase,
+      benchDmm,
+      benchDmmScreen,
+      spareCapProp,
+      this.benchRadio.root
+    );
     this.workbenchStage.visible = false;
     this.scene.add(this.workbenchStage);
 
