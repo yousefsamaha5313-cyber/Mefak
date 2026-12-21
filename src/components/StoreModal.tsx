@@ -52,7 +52,7 @@ export function StoreModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/70">
-      <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/55 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/55 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-[#f5a623]/30">
           <div className="flex items-center gap-3">

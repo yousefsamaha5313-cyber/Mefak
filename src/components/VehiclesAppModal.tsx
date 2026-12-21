@@ -37,7 +37,7 @@ export function VehiclesAppModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#06b6d4]/55 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#06b6d4]/55 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f2942] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Car className="w-5 h-5 text-[#22d3ee]" />
@@ -163,8 +163,13 @@ export function VehiclesAppModal({
                             </div>
                           </div>
                         </div>
-                        <div className="text-[11px] font-num text-[#4ade80]">
-                          ENG {Math.round(ov.engineCond)}% · BDY {Math.round(ov.bodyCond)}%
+                        <div className="text-[11px] font-num text-[#4ade80] text-end">
+                          <div>ENG {Math.round(ov.engineCond)}% · BDY {Math.round(ov.bodyCond)}%</div>
+                          {cat && cat.type !== 'bicycle' && (
+                            <div className={ov.fuel < 25 ? 'text-[#f87171]' : 'text-[#fbbf24]'}>
+                              FUEL {Math.round(ov.fuel ?? 100)}%
+                            </div>
+                          )}
                         </div>
                       </div>
 

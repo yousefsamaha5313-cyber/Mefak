@@ -35,8 +35,8 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
   );
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/72">
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/45 shadow-2xl overflow-hidden">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-50 flex items-center justify-center safe-pad-modal bg-black/72">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/45 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Settings className="w-5 h-5 text-[#fbbf24]" />
@@ -117,14 +117,23 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
           </div>
 
           {/* Graphics Quality */}
-          <div>
-            <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'graphicsLabel')}</div>
+          <div className="flex flex-col gap-3">
+            <div className="text-xs font-bold text-[#fbbf24]">{t(lang, 'graphicsLabel')}</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((q) => (
                 <button
                   key={q}
                   type="button"
-                  onClick={() => upd({ graphicsQuality: q })}
+                  onClick={() =>
+                    upd({
+                      graphicsQuality: q,
+                      shadowsEnabled: q !== 'low',
+                      reflectionsEnabled: q !== 'low',
+                      cloudQuality: q === 'low' ? 'low' : 'high',
+                      drawDistance: q === 'low' ? 160 : q === 'medium' ? 220 : q === 'high' ? 260 : 320,
+                      exposure: q === 'ultra' ? 1.12 : 1.06,
+                    })
+                  }
                   className={`min-h-[40px] rounded-xl text-xs font-bold cursor-pointer border ${
                     settings.graphicsQuality === q
                       ? 'bg-[#f5a623] text-[#0a1628] border-[#f5a623]'
@@ -134,6 +143,81 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
                   {q === 'ultra' ? (isRtl ? 'فائق (Ultra)' : 'Ultra') : t(lang, q)}
                 </button>
               ))}
+            </div>
+
+            {/* Individual Advanced Graphics Settings */}
+            <div className="p-3.5 rounded-xl bg-[#102138] border border-white/10 flex flex-col gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => upd({ shadowsEnabled: !(settings.shadowsEnabled ?? settings.graphicsQuality !== 'low') })}
+                  className="min-h-[38px] px-3 rounded-lg text-[11px] font-bold flex items-center justify-between bg-[#162d4c] border border-white/10 cursor-pointer"
+                >
+                  <span className="text-[#dce6f2]">{isRtl ? 'الظلال' : 'Shadows'}</span>
+                  <span className={(settings.shadowsEnabled ?? settings.graphicsQuality !== 'low') ? 'text-[#4ade80]' : 'text-[#94a3b8]'}>
+                    {(settings.shadowsEnabled ?? settings.graphicsQuality !== 'low') ? (isRtl ? 'مفعّل' : 'ON') : isRtl ? 'مقفول' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => upd({ reflectionsEnabled: !(settings.reflectionsEnabled ?? settings.graphicsQuality !== 'low') })}
+                  className="min-h-[38px] px-3 rounded-lg text-[11px] font-bold flex items-center justify-between bg-[#162d4c] border border-white/10 cursor-pointer"
+                >
+                  <span className="text-[#dce6f2]">{isRtl ? 'انعكاس الأسفلت' : 'Wet Reflections'}</span>
+                  <span className={(settings.reflectionsEnabled ?? settings.graphicsQuality !== 'low') ? 'text-[#4ade80]' : 'text-[#94a3b8]'}>
+                    {(settings.reflectionsEnabled ?? settings.graphicsQuality !== 'low') ? (isRtl ? 'مفعّل' : 'ON') : isRtl ? 'مقفول' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => upd({ cloudQuality: (settings.cloudQuality ?? (settings.graphicsQuality === 'low' ? 'low' : 'high')) === 'high' ? 'low' : 'high' })}
+                  className="min-h-[38px] px-3 rounded-lg text-[11px] font-bold flex items-center justify-between bg-[#162d4c] border border-white/10 cursor-pointer"
+                >
+                  <span className="text-[#dce6f2]">{isRtl ? 'السحاب' : 'Clouds'}</span>
+                  <span className="text-[#fbbf24]">
+                    {(settings.cloudQuality ?? (settings.graphicsQuality === 'low' ? 'low' : 'high')) === 'high'
+                      ? isRtl ? 'عالي' : 'High'
+                      : isRtl ? 'خفيف' : 'Low'}
+                  </span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#dce6f2] font-semibold">{isRtl ? 'مدى الرؤية' : 'Draw Distance'}</span>
+                    <span className="font-num text-[#fbbf24]">{settings.drawDistance ?? 260}m</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={120}
+                    max={320}
+                    step={20}
+                    value={settings.drawDistance ?? 260}
+                    onChange={(e) => upd({ drawDistance: parseInt(e.target.value, 10) })}
+                    className="w-full accent-[#f5a623] cursor-pointer"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#dce6f2] font-semibold">{isRtl ? 'سطوع الإضاءة' : 'Exposure'}</span>
+                    <span className="font-num text-[#fbbf24]">{(settings.exposure ?? 1.06).toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.8}
+                    max={1.4}
+                    step={0.02}
+                    value={settings.exposure ?? 1.06}
+                    onChange={(e) => upd({ exposure: parseFloat(e.target.value) })}
+                    className="w-full accent-[#f5a623] cursor-pointer"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] text-[#94a3b8]">
+                {isRtl
+                  ? 'ملاحظة: دقة الظلال القصوى وتنعيم الحواف بتتحدد تلقائياً حسب دعم كارت الشاشة / الموبايل.'
+                  : 'Note: Maximum shadow resolution and anti-aliasing scale automatically to your GPU / WebGL capabilities.'}
+              </p>
             </div>
           </div>
 
@@ -191,6 +275,21 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
             {sliderRow(t(lang, 'sfxVol'), settings.sfxVolume, (v) => upd({ sfxVolume: v }))}
             {sliderRow(t(lang, 'voiceVol'), settings.voiceVolume, (v) => upd({ voiceVolume: v }))}
             {sliderRow(t(lang, 'sensLabel'), settings.cameraSensitivity / 2, (v) => upd({ cameraSensitivity: Math.max(0.25, v * 2) }))}
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#dce6f2] font-semibold">{isRtl ? 'حجم الواجهة' : 'Interface Scale'}</span>
+                <span className="font-num text-[#fbbf24]">{Math.round((settings.uiScale ?? 1) * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.85}
+                max={1.15}
+                step={0.05}
+                value={settings.uiScale ?? 1}
+                onChange={(e) => upd({ uiScale: parseFloat(e.target.value) })}
+                className="w-full accent-[#f5a623] cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Reset Save */}

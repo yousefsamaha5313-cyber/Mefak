@@ -19,7 +19,7 @@ export function CoffeeShopModal({ lang, mode, money, isUnlimitedMoney, onBuyDrin
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/65">
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#1d120d] border-2 border-[#f5a623]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#1d120d] border-2 border-[#f5a623]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#3b1c10] border-b border-[#f5a623]/30">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#f5a623]/20 border border-[#f5a623]/50 flex items-center justify-center">

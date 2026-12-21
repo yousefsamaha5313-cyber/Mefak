@@ -68,8 +68,8 @@ export function CityMapModal({
   }, [pathInfo]);
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0b1829] border-2 border-[#f5a623]/55 shadow-2xl overflow-hidden">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center safe-pad-modal bg-black/75">
+      <div className="w-full max-w-5xl h-[min(92dvh,640px)] flex flex-col rounded-2xl bg-[#0b1829] border-2 border-[#f5a623]/55 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#122644] border-b border-white/10">
           <div className="flex items-center gap-2.5">
@@ -109,10 +109,10 @@ export function CityMapModal({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 grid grid-cols-1 md:grid-cols-5 overflow-hidden">
+        {/* Body — always landscape split so phone screens never stack vertically */}
+        <div className="flex-1 grid grid-cols-5 overflow-hidden">
           {/* Interactive Zoomable & Pannable Map */}
-          <div className="relative md:col-span-3 bg-[#102033] min-h-[280px] overflow-hidden border-b md:border-b-0 md:border-e border-white/10 touch-none">
+          <div className="relative col-span-3 bg-[#102033] min-h-0 overflow-hidden border-e border-white/10 touch-none">
             <svg
               viewBox="0 0 400 400"
               className="w-full h-full select-none cursor-grab active:cursor-grabbing"

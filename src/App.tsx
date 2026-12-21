@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveModal,
   BeardStyleId,
+  DriveTelemetry,
   GameMode,
   GameNotification,
   GameSettings,
@@ -24,6 +25,7 @@ import { ALL_ITEMS_BY_ID } from './data/catalog';
 import { CityLocationDef, findRoadPath, PARKING_SPOTS, WORLD_HALF } from './data/cityMap';
 import { t } from './data/i18n';
 import { createInitialJobs, createInitialRadioRepairState, generateProceduralJob, isRadioReassembled } from './data/repairs';
+import { getFirstRepairTutorialStep, TOOL_TUTORIALS } from './data/tutorials';
 import { ClothingItemDef } from './data/shops';
 import { calculateResaleValue, createOwnedVehicle, VEHICLE_BY_ID } from './data/vehicles';
 import { MefakAudioEngine } from './game/audio';
@@ -44,6 +46,8 @@ import { GarageModal } from './components/GarageModal';
 import { BarbershopModal, ClothingStoreModal, RestaurantModal } from './components/ShopModals';
 import { FridgeStorageModal } from './components/FridgeStorageModal';
 import { ToolTutorialModal } from './components/ToolTutorialModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { DrivingControlsHUD } from './components/DrivingControlsHUD';
 
 const SAVE_KEY = 'mefak_save_v1';
 
@@ -175,6 +179,8 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
     activeVehicleId: null,
     waypoint: null,
     completedTutorials: [],
+    firstRepairTutorialCompleted: false,
+    seenRepairTools: [],
     notifications: [
       {
         id: 'welcome',
@@ -226,6 +232,8 @@ function loadSavedState(): GameState | null {
       waypoint: parsed.waypoint ?? null,
       jobHistoryHashes: parsed.jobHistoryHashes ?? defaults.jobHistoryHashes,
       completedTutorials: parsed.completedTutorials ?? [],
+      firstRepairTutorialCompleted: parsed.firstRepairTutorialCompleted ?? ((parsed.jobsCompleted ?? 0) > 0),
+      seenRepairTools: parsed.seenRepairTools ?? [],
       workshopLevel: parsed.workshopLevel ?? 1,
       lastExpiryWarningAt: parsed.lastExpiryWarningAt ?? 0,
     };
@@ -247,16 +255,26 @@ export default function App() {
   const [multimeterReading, setMultimeterReading] = useState<string>('---');
   const [benchFeedback, setBenchFeedback] = useState<string>('');
   const [driveSpeedKmh, setDriveSpeedKmh] = useState<number>(0);
+  const [driveTelemetry, setDriveTelemetry] = useState<DriveTelemetry | null>(null);
   const [taxiRide, setTaxiRide] = useState<TaxiRideState>(IDLE_TAXI);
   const [garageVehicleId, setGarageVehicleId] = useState<string | null>(null);
   const [mapInitialTab, setMapInitialTab] = useState<'map' | 'taxi'>('taxi');
   const [tutorialToolId, setTutorialToolId] = useState<ToolTutorialId | undefined>(undefined);
   const [tutorialReturnModal, setTutorialReturnModal] = useState<ActiveModal>('none');
+  const [hasInspectedRadioBack, setHasInspectedRadioBack] = useState<boolean>(false);
+  const [optionalToolTip, setOptionalToolTip] = useState<{
+    tool: RepairTool;
+    titleAr: string;
+    titleEn: string;
+    textAr: string;
+    textEn: string;
+  } | null>(null);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MefakEngine | null>(null);
   const audioRef = useRef<MefakAudioEngine | null>(null);
   const toastTimerRef = useRef<number>(0);
+  const lastSpokenTutKeyRef = useRef<string>('');
 
   // Latest ref so Three.js event callbacks always invoke fresh state logic
   const gameRef = useRef(game);
@@ -267,11 +285,12 @@ export default function App() {
   const lang = game.settings.language;
   const isRtl = lang === 'ar-eg';
 
-  // Keep <html lang & dir> synced with selected language
+  // Keep <html lang & dir> and UI scale synced with selected settings
   useEffect(() => {
     document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
     document.documentElement.lang = isRtl ? 'ar' : 'en';
-  }, [isRtl]);
+    document.documentElement.style.setProperty('--ui-scale', String(game.settings.uiScale ?? 1));
+  }, [isRtl, game.settings.uiScale]);
 
   const showToast = useCallback((msg: string, speak = false) => {
     setToast(msg);
@@ -363,6 +382,7 @@ export default function App() {
 
       // Screws 0..3
       if (partId.startsWith('screw_')) {
+        setHasInspectedRadioBack(true);
         const idx = Number(partId.split('_')[1]);
         if (tool !== 'screwdriver' && tool !== 'flathead') {
           return say('اختار المفك الأول عشان تفك أو تربط المسامير!', 'Select the screwdriver first!', 'error');
@@ -603,9 +623,24 @@ export default function App() {
           break;
         case 'enter_vehicle':
           if (prompt.vehicleId) {
+            const ov = gameRef.current.ownedVehicles.find((v) => v.id === prompt.vehicleId);
+            if (!ov) {
+              audioRef.current?.playSfx('error');
+              showToast(ar ? 'دي مش عربيتك! اشتري مركبة من تطبيق "عربيتي".' : 'Not your vehicle! Buy one from My Ride.');
+              break;
+            }
+            const cat = VEHICLE_BY_ID[ov.catalogId];
             audioRef.current?.playSfx('door');
             setGame((p) => ({ ...p, activeVehicleId: prompt.vehicleId ?? null }));
-            showToast(ar ? 'ركبت! استخدم الأسهم أو الجويستيك للسواقة.' : 'Driving! Use WASD/arrows or joystick to drive.');
+            showToast(
+              ar
+                ? cat?.type === 'bicycle'
+                  ? 'ركبت العجلة! بدّل وانطلق.'
+                  : cat?.type === 'motorcycle'
+                  ? 'ركبت الموتوسيكل! استمتع بالمشوار.'
+                  : 'ركبت العربية! شغّل واستمتع بالسواقة.'
+                : `Entered ${cat?.modelEn ?? 'vehicle'}!`
+            );
           }
           break;
         case 'enter_taxi':
@@ -758,6 +793,28 @@ export default function App() {
         onRepairPartHover: (part) => setHoveredPart(part),
         onInteractTrigger: handleInteractTrigger,
         onDriveSpeedChange: (spd) => setDriveSpeedKmh(spd),
+        onDriveTelemetry: (tel) => setDriveTelemetry(tel),
+        onVehicleFuelUpdate: (vehId, fuel) => {
+          setGame((prev) => ({
+            ...prev,
+            ownedVehicles: prev.ownedVehicles.map((v) =>
+              v.id === vehId ? { ...v, fuel } : v
+            ),
+          }));
+        },
+        onExitVehicleComplete: (vehId, x, z) => {
+          setDriveTelemetry(null);
+          setDriveSpeedKmh(0);
+          setGame((prev) => {
+            const nextState: GameState = {
+              ...prev,
+              activeVehicleId: prev.activeVehicleId === vehId ? null : prev.activeVehicleId,
+              playerPos: { ...prev.playerPos, x, y: 0.16, z },
+            };
+            saveToDisk(nextState, true);
+            return nextState;
+          });
+        },
         onVehicleDamage: (vehId, bodyLoss, engineLoss, tireLoss) => {
           setGame((prev) => ({
             ...prev,
@@ -815,6 +872,31 @@ export default function App() {
     };
   }, [handleRepairPartClick, handleInteractTrigger, showToast, pushNotification, saveToDisk]);
 
+  // Active first-repair-mission guided step (strictly disabled once first mission is completed!)
+  const isFirstRepairTutorial = !game.firstRepairTutorialCompleted;
+  const firstRepairStep = useMemo(() => {
+    if (!isFirstRepairTutorial || activeModal !== 'workbench') return null;
+    return getFirstRepairTutorialStep(game.radioRepair, activeTool, hasInspectedRadioBack);
+  }, [isFirstRepairTutorial, activeModal, game.radioRepair, activeTool, hasInspectedRadioBack]);
+
+  // Automatically speak Egyptian Arabic voice instructions ONLY during the first repair mission
+  useEffect(() => {
+    if (activeModal !== 'workbench' || !isFirstRepairTutorial || !firstRepairStep) {
+      lastSpokenTutKeyRef.current = '';
+      return;
+    }
+    const voiceKey = `${firstRepairStep.id}__${firstRepairStep.requiredTool ?? ''}__${activeTool}`;
+    const stepBase = `${firstRepairStep.id}__${firstRepairStep.requiredTool === activeTool ? 'ready' : 'pick'}`;
+    if (lastSpokenTutKeyRef.current !== stepBase) {
+      lastSpokenTutKeyRef.current = stepBase;
+      audioRef.current?.speakLine(
+        lang === 'ar-eg' ? firstRepairStep.voiceAr : firstRepairStep.voiceEn,
+        lang
+      );
+    }
+    void voiceKey;
+  }, [activeModal, isFirstRepairTutorial, firstRepairStep, activeTool, lang]);
+
   // Push lightweight state sync to engine whenever relevant state changes
   useEffect(() => {
     engineRef.current?.syncState({
@@ -833,6 +915,7 @@ export default function App() {
       ownedVehicles: game.ownedVehicles,
       activeVehicleId: game.activeVehicleId,
       waypoint: game.waypoint,
+      tutorialHighlightParts: firstRepairStep?.targetParts ?? [],
     });
   }, [
     screen,
@@ -849,6 +932,7 @@ export default function App() {
     game.ownedVehicles,
     game.activeVehicleId,
     game.waypoint,
+    firstRepairStep,
   ]);
 
   // Global keyboard shortcuts (C = switch camera, Esc = pause/close)
@@ -1386,16 +1470,32 @@ export default function App() {
     [lang, showToast]
   );
 
+  const handleRefuelVehicle = useCallback(
+    (vehId: string, cost: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
+          ownedVehicles: prev.ownedVehicles.map((v) => (v.id === vehId ? { ...v, fuel: 100 } : v)),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? 'فوّلت التانك بنزين على الآخر!' : 'Tank refueled to 100%!');
+    },
+    [lang, saveToDisk, showToast]
+  );
+
   const handleExitVehicle = useCallback(() => {
     const curr = gameRef.current;
     if (!curr.activeVehicleId) return;
-    const spot = engineRef.current?.getSafeExitSpot(curr.activeVehicleId);
-    audioRef.current?.playSfx('door');
-    setGame((prev) => ({ ...prev, activeVehicleId: null }));
-    if (spot) {
-      engineRef.current?.teleportPlayer(spot.x, spot.z, curr.playerPos.yaw);
-    }
-    setDriveSpeedKmh(0);
+    engineRef.current?.requestExitVehicle();
   }, []);
 
   // --- Taxi Dispatch Handler ---
@@ -1640,6 +1740,7 @@ export default function App() {
         nextJobs = [...nextJobs, freshJob];
       }
       const nextActive = nextJobs.find((j) => !j.completed)?.id ?? prev.activeJobId;
+      const wasFirstTutorial = !prev.firstRepairTutorialCompleted;
       const nextState: GameState = {
         ...prev,
         money: isMoneyUnlimited(prev) ? prev.money : prev.money + reward,
@@ -1649,10 +1750,16 @@ export default function App() {
         jobHistoryHashes: nextHistory,
         activeJobId: nextActive,
         radioRepair: createInitialRadioRepairState(),
+        firstRepairTutorialCompleted: true,
+        seenRepairTools: wasFirstTutorial
+          ? Array.from(new Set([...(prev.seenRepairTools ?? []), 'hand', 'screwdriver', 'pliers', 'multimeter', 'soldering', 'part']))
+          : (prev.seenRepairTools ?? []),
       };
       saveToDisk(nextState, true);
       return nextState;
     });
+    setHasInspectedRadioBack(false);
+    setOptionalToolTip(null);
     setMultimeterReading('---');
     setActiveModal('none');
     showToast(
@@ -1784,6 +1891,22 @@ export default function App() {
         />
       )}
 
+      {/* Vehicle-specific Android Landscape Driving Controls (Bicycle / Motorcycle / Car) */}
+      {screen === 'playing' && activeModal === 'none' && game.activeVehicleId && driveTelemetry && (
+        <DrivingControlsHUD
+          lang={lang}
+          telemetry={driveTelemetry}
+          onDriveInput={(patch) => engineRef.current?.setDriveInput(patch)}
+          onToggleEngine={() => engineRef.current?.toggleEngine()}
+          onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+          onSetTurnSignal={(dir) => engineRef.current?.setTurnSignal(dir)}
+          onToggleReverse={() => engineRef.current?.toggleReverseGear()}
+          onHorn={() => engineRef.current?.honkHorn()}
+          onCycleCamera={() => engineRef.current?.cycleVehicleCamera()}
+          onExit={handleExitVehicle}
+        />
+      )}
+
       {/* Manual 3D Repair Workbench Overlay */}
       {screen === 'playing' && activeModal === 'workbench' && (
         <RepairWorkbenchHUD
@@ -1795,20 +1918,55 @@ export default function App() {
           inventory={game.inventory}
           multimeterReading={multimeterReading}
           feedbackMsg={benchFeedback}
+          isFirstRepairTutorial={isFirstRepairTutorial}
+          tutorialStep={firstRepairStep}
+          optionalToolTip={optionalToolTip}
+          onDismissToolTip={() => setOptionalToolTip(null)}
+          onReplayVoice={() => {
+            if (firstRepairStep) {
+              audioRef.current?.speakLine(
+                lang === 'ar-eg' ? firstRepairStep.voiceAr : firstRepairStep.voiceEn,
+                lang
+              );
+            }
+          }}
           onSelectTool={(tool) => {
             audioRef.current?.playSfx('click');
             setActiveTool(tool);
-            const tutId = mapToolToTutorialId(tool);
-            if (tutId && !game.completedTutorials.includes(tutId)) {
-              setTutorialToolId(tutId);
-              setTutorialReturnModal('workbench');
-              setActiveModal('tutorials');
+            // After the first repair mission, never force a full tutorial modal!
+            // Show only a short optional non-blocking tip the very first time a brand-new tool is selected.
+            if (game.firstRepairTutorialCompleted) {
+              const seen = game.seenRepairTools ?? [];
+              if (!seen.includes(tool)) {
+                const tutId = mapToolToTutorialId(tool);
+                const def = tutId ? TOOL_TUTORIALS.find((x) => x.id === tutId) : undefined;
+                setGame((prev) => {
+                  const nextSeen = Array.from(new Set([...(prev.seenRepairTools ?? []), tool]));
+                  const nextState = { ...prev, seenRepairTools: nextSeen };
+                  saveToDisk(nextState, false);
+                  return nextState;
+                });
+                if (def && (tool === 'flathead' || tool === 'tweezers')) {
+                  setOptionalToolTip({
+                    tool,
+                    titleAr: def.nameAr,
+                    titleEn: def.nameEn,
+                    textAr: def.whatAr,
+                    textEn: def.whatEn,
+                  });
+                } else {
+                  setOptionalToolTip(null);
+                }
+              }
             }
           }}
           onRotateLeft={() => engineRef.current?.rotateWorkbenchRadio(-0.45)}
           onRotateRight={() => engineRef.current?.rotateWorkbenchRadio(0.45)}
+          onZoomIn={() => engineRef.current?.zoomWorkbenchRadio(-0.42)}
+          onZoomOut={() => engineRef.current?.zoomWorkbenchRadio(0.42)}
           onFlip={() => {
             audioRef.current?.playSfx('cover');
+            setHasInspectedRadioBack(true);
             engineRef.current?.flipWorkbenchRadio();
           }}
           onTestPower={handleTestPower}
@@ -1818,7 +1976,10 @@ export default function App() {
             setTutorialReturnModal('workbench');
             setActiveModal('tutorials');
           }}
-          onExit={() => setActiveModal('none')}
+          onExit={() => {
+            setOptionalToolTip(null);
+            setActiveModal('none');
+          }}
         />
       )}
 
@@ -1942,6 +2103,7 @@ export default function App() {
           selectedVehicleId={garageVehicleId}
           onSelectVehicle={(id) => setGarageVehicleId(id)}
           onRepairVehicle={handleRepairVehicle}
+          onRefuelVehicle={handleRefuelVehicle}
           onPaintVehicle={handlePaintVehicle}
           onWheelChange={handleWheelChange}
           onUpgradePerf={handleUpgradeVehiclePerf}
@@ -2064,6 +2226,42 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      {/* Offline Connectivity Indicator */}
+      <OfflineIndicator lang={lang} />
+
+      {/* Landscape-Only Guard (shown strictly if device is physically held upright) */}
+      <div
+        dir={isRtl ? 'rtl' : 'ltr'}
+        className="rotate-device-overlay fixed inset-0 z-[100] bg-[#081221] flex-col items-center justify-center gap-4 p-6 text-center"
+      >
+        <div className="w-16 h-10 rounded-xl border-2 border-[#f5a623] flex items-center justify-center shadow-lg">
+          <span className="text-lg font-extrabold text-[#fbbf24]">مِفَك</span>
+        </div>
+        <h2 className="text-xl font-extrabold text-[#fef3c7]">
+          {isRtl ? 'لف الموبايل بالعرض للعب' : 'Rotate Device to Landscape'}
+        </h2>
+        <p className="text-xs text-[#cbd5e1] max-w-xs leading-relaxed">
+          {isRtl
+            ? 'لعبة مِفَك مصممة للشاشة العرضية (Landscape) بالكامل عشان تشوف المدينة والورشة والتحكم بوضوح.'
+            : 'MEFAK is designed strictly for full-screen landscape play on phones and tablets.'}
+        </p>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await document.documentElement.requestFullscreen?.();
+              const orient = window.screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+              await orient?.lock?.('landscape');
+            } catch {
+              // User can still physically rotate device
+            }
+          }}
+          className="min-h-[44px] px-5 rounded-xl bg-[#f5a623] text-[#0a1628] text-sm font-extrabold cursor-pointer"
+        >
+          {isRtl ? 'افتح بالعرض (ملء الشاشة)' : 'Lock Landscape Fullscreen'}
+        </button>
+      </div>
     </div>
   );
 }

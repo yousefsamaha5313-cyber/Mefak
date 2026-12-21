@@ -7,6 +7,7 @@ export interface VintageRadioRig {
   interactables: THREE.Object3D[];
   applyState: (state: RadioRepairState, dt: number) => void;
   setHighlight: (partId: RepairPartId | null) => void;
+  setTutorialHighlights: (partIds: RepairPartId[], elapsed: number) => void;
 }
 
 export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig {
@@ -426,36 +427,69 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
 
   partGroups.forEach((grp, key) => basePositions.set(key, grp.position.clone()));
 
-  // Highlight helper
+  // Highlight helper (supports both user hover glow and pulsing first-mission tutorial target glow)
   let highlightedId: RepairPartId | null = null;
+  let tutorialIds = new Set<RepairPartId>();
   const origEmissive = new Map<THREE.MeshStandardMaterial, { hex: number; intensity: number }>();
+
+  const captureMaterial = (m: THREE.MeshStandardMaterial) => {
+    if (!origEmissive.has(m)) {
+      origEmissive.set(m, { hex: m.emissive.getHex(), intensity: m.emissiveIntensity });
+    }
+  };
+
+  const restorePart = (id: RepairPartId) => {
+    partGroups.get(id)?.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
+        const saved = origEmissive.get(m.material);
+        if (saved) {
+          m.material.emissive.setHex(saved.hex);
+          m.material.emissiveIntensity = saved.intensity;
+        }
+      }
+    });
+  };
+
+  const applyGlow = (id: RepairPartId, hex: number, intensity: number) => {
+    partGroups.get(id)?.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
+        captureMaterial(m.material);
+        m.material.emissive.setHex(hex);
+        m.material.emissiveIntensity = intensity;
+      }
+    });
+  };
+
   const setHighlight = (partId: RepairPartId | null) => {
     if (highlightedId === partId) return;
-    if (highlightedId) {
-      partGroups.get(highlightedId)?.traverse((c) => {
-        const m = c as THREE.Mesh;
-        if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
-          const saved = origEmissive.get(m.material);
-          if (saved) {
-            m.material.emissive.setHex(saved.hex);
-            m.material.emissiveIntensity = saved.intensity;
-          }
-        }
-      });
+    if (highlightedId && !tutorialIds.has(highlightedId)) {
+      restorePart(highlightedId);
     }
     highlightedId = partId;
     if (partId) {
-      partGroups.get(partId)?.traverse((c) => {
-        const m = c as THREE.Mesh;
-        if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
-          if (!origEmissive.has(m.material)) {
-            origEmissive.set(m.material, { hex: m.material.emissive.getHex(), intensity: m.material.emissiveIntensity });
-          }
-          m.material.emissive.setHex(0xf5a623);
-          m.material.emissiveIntensity = 0.55;
-        }
-      });
+      applyGlow(partId, 0xf5a623, 0.65);
     }
+  };
+
+  const setTutorialHighlights = (partIds: RepairPartId[], elapsed: number) => {
+    const nextSet = new Set(partIds);
+    // Restore any part that left tutorialIds (unless currently hovered)
+    tutorialIds.forEach((oldId) => {
+      if (!nextSet.has(oldId) && oldId !== highlightedId) {
+        restorePart(oldId);
+      }
+    });
+    tutorialIds = nextSet;
+    const pulse = 0.42 + 0.42 * (0.5 + 0.5 * Math.sin(elapsed * 5.2));
+    tutorialIds.forEach((id) => {
+      if (id === highlightedId) {
+        applyGlow(id, 0xfacc15, 0.85);
+      } else {
+        applyGlow(id, 0x22d3ee, pulse);
+      }
+    });
   };
 
   const applyState = (state: RadioRepairState, dt: number) => {
@@ -494,5 +528,5 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     ledMat.color.setHex(state.radioPoweredOn ? 0x4ade80 : 0x334155);
   };
 
-  return { root, interactables, applyState, setHighlight };
+  return { root, interactables, applyState, setHighlight, setTutorialHighlights };
 }

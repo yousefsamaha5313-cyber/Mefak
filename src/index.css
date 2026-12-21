@@ -1,20 +1,37 @@
 @import "tailwindcss";
 
+:root {
+  --ui-scale: 1;
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
+
 @layer base {
   html,
   body,
   #root {
-    width: 100%;
-    height: 100%;
+    width: 100vw;
+    width: 100dvw;
+    height: 100vh;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: 'Cairo', system-ui, -apple-system, sans-serif;
     touch-action: none;
     -webkit-user-select: none;
     user-select: none;
     background-color: #081221;
     color: #f5efe2;
+  }
+
+  canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
   }
 }
 
@@ -23,6 +40,35 @@
   font-variant-numeric: tabular-nums;
   direction: ltr;
   unicode-bidi: isolate;
+}
+
+/* Safe-area aware perimeter padding so notched phones & Android gesture bars never clip buttons */
+.safe-pad {
+  padding-top: max(0.5rem, var(--sat));
+  padding-right: max(0.65rem, var(--sar));
+  padding-bottom: max(0.5rem, var(--sab));
+  padding-left: max(0.65rem, var(--sal));
+}
+
+.safe-pad-modal {
+  padding-top: max(0.5rem, var(--sat));
+  padding-right: max(0.75rem, var(--sar));
+  padding-bottom: max(0.5rem, var(--sab));
+  padding-left: max(0.75rem, var(--sal));
+}
+
+/* Clean horizontal UI scaling without blurring text */
+.hud-scale-zone {
+  font-size: calc(1rem * var(--ui-scale));
+}
+
+/* Hide scrollbars on slim horizontal touch toolbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom sleek scrollbar for store/inventory modals */
@@ -39,4 +85,14 @@
 }
 .mefak-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(245, 166, 35, 0.7);
+}
+
+/* Landscape-only rotate notice shown strictly when device is physically held upright (portrait) */
+.rotate-device-overlay {
+  display: none;
+}
+@media (orientation: portrait) and (max-width: 900px) {
+  .rotate-device-overlay {
+    display: flex;
+  }
 }

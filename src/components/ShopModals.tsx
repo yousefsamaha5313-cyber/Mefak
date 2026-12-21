@@ -37,7 +37,7 @@ export function ClothingStoreModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#a855f7]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#a855f7]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#2e1065] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Shirt className="w-5 h-5 text-[#e9d5ff]" />
@@ -111,7 +111,7 @@ export function BarbershopModal({
   const isRtl = lang === 'ar-eg';
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#ec4899]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#ec4899]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#500724] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Scissors className="w-5 h-5 text-[#fbcfe8]" />
@@ -203,7 +203,7 @@ export function RestaurantModal({
   const isRtl = lang === 'ar-eg';
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#ef4444]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#ef4444]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#450a0a] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <UtensilsCrossed className="w-5 h-5 text-[#fca5a5]" />

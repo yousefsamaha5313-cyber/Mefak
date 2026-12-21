@@ -1,4 +1,4 @@
-import { X, Wrench, Paintbrush, Gauge, CircleDot, DollarSign } from 'lucide-react';
+import { X, Wrench, Paintbrush, Gauge, CircleDot, DollarSign, Fuel } from 'lucide-react';
 import { calculateResaleValue, PAINT_SWATCHES, VEHICLE_BY_ID, WHEEL_OPTIONS } from '../data/vehicles';
 import { t } from '../data/i18n';
 import { GameMode, Language, OwnedVehicle, WheelStyle } from '../types';
@@ -11,6 +11,7 @@ interface GarageModalProps {
   selectedVehicleId: string | null;
   onSelectVehicle: (id: string) => void;
   onRepairVehicle: (id: string, kind: 'engine' | 'tire' | 'body' | 'all', cost: number) => void;
+  onRefuelVehicle: (id: string, cost: number) => void;
   onPaintVehicle: (id: string, hex: string, cost: number) => void;
   onWheelChange: (id: string, wheel: WheelStyle, cost: number) => void;
   onUpgradePerf: (id: string, cost: number) => void;
@@ -26,6 +27,7 @@ export function GarageModal({
   selectedVehicleId,
   onSelectVehicle,
   onRepairVehicle,
+  onRefuelVehicle,
   onPaintVehicle,
   onWheelChange,
   onUpgradePerf,
@@ -66,7 +68,7 @@ export function GarageModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f97316]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f97316]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#2a1a10] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Wrench className="w-5 h-5 text-[#fb923c]" />
@@ -122,6 +124,46 @@ export function GarageModal({
                   {condBar(isRtl ? 'الصاج والدهان' : 'Body', active.bodyCond, Math.max(20, Math.round((100 - active.bodyCond) * 1.8)), () =>
                     onRepairVehicle(active.id, 'body', Math.max(20, Math.round((100 - active.bodyCond) * 1.8)))
                   )}
+                  {cat && cat.type !== 'bicycle' && (() => {
+                    const missingFuel = Math.max(0, 100 - (active.fuel ?? 100));
+                    const refuelCost = missingFuel <= 0.5 ? 0 : Math.max(10, Math.round(missingFuel * (cat.type === 'motorcycle' ? 0.5 : 1.1)));
+                    return (
+                      <div className="p-2.5 rounded-xl bg-[#0e2036] border border-[#f5a623]/30 flex items-center justify-between gap-3">
+                        <div className="flex-1">
+                          <div className="flex justify-between text-xs font-bold mb-1">
+                            <span className="text-[#fef3c7] flex items-center gap-1.5">
+                              <Fuel className="w-3.5 h-3.5 text-[#fbbf24]" />
+                              {isRtl ? 'البنزين' : 'Fuel Tank'}
+                            </span>
+                            <span className="font-num text-[#fbbf24]">{Math.round(active.fuel ?? 100)}%</span>
+                          </div>
+                          <div className="h-2 bg-white/10 rounded-full overflow-hidden">
+                            <div
+                              className="h-full"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, active.fuel ?? 100))}%`,
+                                backgroundColor: (active.fuel ?? 100) < 25 ? '#ef4444' : '#38bdf8',
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={missingFuel <= 0.5 || !canPay(refuelCost)}
+                          onClick={() => onRefuelVehicle(active.id, refuelCost)}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap ${
+                            missingFuel > 0.5 && canPay(refuelCost)
+                              ? 'bg-[#f5a623] text-[#0a1628] cursor-pointer'
+                              : 'bg-white/10 text-white/35 cursor-not-allowed'
+                          }`}
+                        >
+                          {missingFuel <= 0.5
+                            ? isRtl ? 'فل' : 'Full'
+                            : isRtl ? `تفويل ${refuelCost} ج.م` : `Refuel ${refuelCost}`}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

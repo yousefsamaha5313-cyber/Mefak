@@ -3,6 +3,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   CameraView,
   DoorStates,
+  DriveTelemetry,
+  DriveTransitionState,
   GameSettings,
   InteractionPrompt,
   LightStates,
@@ -13,13 +15,21 @@ import {
   RadioRepairState,
   RepairPartId,
   TaxiStatus,
+  TurnSignalState,
+  VehicleCameraMode,
   WaypointState,
   WeatherType,
 } from '../types';
 import { VEHICLE_BY_ID } from '../data/vehicles';
 import { MefakAudioEngine } from './audio';
 import { ArticulatedHumanRig, createHumanModel } from './assets/humanModel';
-import { applyVehicleCustomization, buildBicycle, buildMotorbike, buildSedanCar } from './assets/vehicles';
+import {
+  applyVehicleCustomization,
+  buildBicycle,
+  buildMotorbike,
+  buildSedanCar,
+  VehicleRigHandles,
+} from './assets/vehicles';
 import { buildVintageRadio, VintageRadioRig } from './radioModel';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { buildEgyptianWorld, ColliderBox, WorldHandles } from './worldBuilder';
@@ -33,7 +43,10 @@ export interface EngineCallbacks {
   onInteractTrigger: (prompt: InteractionPrompt) => void;
   onVehicleDamage?: (vehicleId: string, bodyLoss: number, engineLoss: number, tireLoss: number) => void;
   onVehiclePosUpdate?: (vehicleId: string, x: number, z: number, yaw: number) => void;
+  onVehicleFuelUpdate?: (vehicleId: string, fuel: number) => void;
   onDriveSpeedChange?: (speedKmh: number) => void;
+  onDriveTelemetry?: (telemetry: DriveTelemetry | null) => void;
+  onExitVehicleComplete?: (vehicleId: string, x: number, z: number) => void;
   onTaxiStatusChange?: (status: TaxiStatus) => void;
   onTaxiArrivedDest?: (fareEgp: number) => void;
 }
@@ -54,6 +67,7 @@ export interface EngineSyncState {
   ownedVehicles: OwnedVehicle[];
   activeVehicleId: string | null;
   waypoint: WaypointState | null;
+  tutorialHighlightParts?: RepairPartId[];
 }
 
 interface SpawnedVehicleEntry {
@@ -127,6 +141,27 @@ export class MefakEngine {
   private driveSpeed = 0; // m/s signed
   private driveBounce = 0;
   private driveRoll = 0;
+  private drivePitch = 0;
+  private driveSteerAngle = 0; // smoothed -1..1
+  private wheelSpinAngle = 0;
+  private pedalPhase = 0;
+  private driveInput = { throttle: 0, brake: 0, steer: 0 };
+  private engineOn = false;
+  private headlightsOn = false;
+  private turnSignal: TurnSignalState = 'off';
+  private blinkerTimer = 0;
+  private blinkerLit = false;
+  private reverseMode = false;
+  private vehicleCamMode: VehicleCameraMode = 'chase';
+  private driveTransition: DriveTransitionState = 'none';
+  private transitionTimer = 0;
+  private transitionStartPos = new THREE.Vector3();
+  private transitionEndPos = new THREE.Vector3();
+  private lastFuelReport = 0;
+  private lastTelemetryReport = 0;
+  private liveFuel = 100;
+  private lastActiveVehId: string | null = null;
+  private playerAttachedToVehId: string | null = null;
   private lastAppearanceSig = '';
 
   // Physical road-following taxi
@@ -187,7 +222,7 @@ export class MefakEngine {
 
     this.textures = createProceduralTextures(this.renderer);
     this.world = buildEgyptianWorld(this.textures, this.isSoftwareGl);
-    this.applyQualityShadowScale(initialState.settings.graphicsQuality);
+    this.applyQualityShadowScale(initialState.settings);
     this.scene.add(this.world.worldGroup);
 
     this.radioRig = buildVintageRadio(this.textures);
@@ -291,11 +326,24 @@ export class MefakEngine {
     this.tick();
   }
 
-  private applyQualityShadowScale(q: GameSettings['graphicsQuality']): void {
+  private applyQualityShadowScale(settings: GameSettings): void {
+    const q = settings.graphicsQuality;
+    const targetFar = settings.drawDistance ?? (q === 'low' ? 160 : q === 'medium' ? 220 : q === 'high' ? 260 : 320);
+    if (this.camera.far !== targetFar) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
+    this.renderer.toneMappingExposure = settings.exposure ?? (q === 'ultra' ? 1.12 : 1.06);
+    this.world.setGraphicsOverrides?.({
+      cloudQuality: settings.cloudQuality ?? (q === 'low' || this.isSoftwareGl ? 'low' : 'high'),
+      reflectionsEnabled: settings.reflectionsEnabled ?? (q !== 'low'),
+    });
     if (this.isSoftwareGl) return;
-    const size = q === 'ultra' || q === 'high' ? 2048 : 1024;
-    this.world.sunLight.castShadow = q !== 'low';
-    this.renderer.toneMappingExposure = q === 'ultra' ? 1.12 : 1.06;
+    const shadowsOn = settings.shadowsEnabled ?? (q !== 'low');
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.world.sunLight.castShadow = shadowsOn;
+    const maxTex = this.renderer.capabilities.maxTextureSize || 2048;
+    const size = q === 'ultra' ? Math.min(4096, maxTex) : q === 'high' ? Math.min(2048, maxTex) : 1024;
     if (this.world.sunLight.shadow.mapSize.width !== size) {
       this.world.sunLight.shadow.mapSize.width = size;
       this.world.sunLight.shadow.mapSize.height = size;
@@ -384,18 +432,41 @@ export class MefakEngine {
   }
 
   public syncState(next: EngineSyncState): void {
-    const prevQ = this.state.settings.graphicsQuality;
+    const prevSettings = this.state.settings;
     const prevActiveVeh = this.state.activeVehicleId;
     this.state = next;
-    if (prevQ !== next.settings.graphicsQuality) {
+    const gfxChanged =
+      prevSettings.graphicsQuality !== next.settings.graphicsQuality ||
+      prevSettings.shadowsEnabled !== next.settings.shadowsEnabled ||
+      prevSettings.reflectionsEnabled !== next.settings.reflectionsEnabled ||
+      prevSettings.cloudQuality !== next.settings.cloudQuality ||
+      prevSettings.drawDistance !== next.settings.drawDistance ||
+      prevSettings.exposure !== next.settings.exposure;
+    if (gfxChanged) {
       this.applyPixelRatio();
-      this.renderer.shadowMap.enabled = !this.isSoftwareGl && next.settings.graphicsQuality !== 'low';
-      this.applyQualityShadowScale(next.settings.graphicsQuality);
+      this.applyQualityShadowScale(next.settings);
     }
-    if (prevActiveVeh && !next.activeVehicleId) {
-      // Exited vehicle cleanly
+    if (!prevActiveVeh && next.activeVehicleId) {
+      this.onEnterVehicleInternal(next.activeVehicleId);
+    } else if (prevActiveVeh && !next.activeVehicleId) {
+      this.detachPlayerFromVehicle();
       this.driveSpeed = 0;
+      this.driveSteerAngle = 0;
+      this.driveInput = { throttle: 0, brake: 0, steer: 0 };
+      this.engineOn = false;
+      this.turnSignal = 'off';
+      this.reverseMode = false;
+      this.driveTransition = 'none';
+      this.lastActiveVehId = null;
+      this.audio.updateEngineSound(null, false, 0);
       this.callbacks.onDriveSpeedChange?.(0);
+      this.callbacks.onDriveTelemetry?.(null);
+    } else if (next.activeVehicleId) {
+      const ov = next.ownedVehicles.find((v) => v.id === next.activeVehicleId);
+      if (ov && Math.abs(ov.fuel - this.liveFuel) > 5) {
+        // Sync externally refueled tank
+        this.liveFuel = ov.fuel;
+      }
     }
     this.world.applyLights(next.lights);
     this.world.applyFurniture(next.placedFurniture);
@@ -403,6 +474,192 @@ export class MefakEngine {
     this.syncOwnedVehicles(next.ownedVehicles);
     this.syncWaypoint(next.waypoint);
     this.workbenchStage.visible = next.workbenchActive;
+  }
+
+  private onEnterVehicleInternal(vehId: string): void {
+    const ov = this.state.ownedVehicles.find((v) => v.id === vehId);
+    const cat = ov ? VEHICLE_BY_ID[ov.catalogId] : null;
+    this.lastActiveVehId = vehId;
+    this.driveSpeed = 0;
+    this.driveSteerAngle = 0;
+    this.drivePitch = 0;
+    this.driveRoll = 0;
+    this.driveInput = { throttle: 0, brake: 0, steer: 0 };
+    this.reverseMode = false;
+    this.turnSignal = 'off';
+    this.blinkerLit = false;
+    this.vehicleCamMode = 'chase';
+    this.liveFuel = ov?.fuel ?? 100;
+    // Bicycles are always ready; cars & motorcycles auto-start ignition if fuel > 0
+    this.engineOn = cat?.type === 'bicycle' ? true : this.liveFuel > 0.5;
+    if (cat?.type !== 'bicycle' && this.engineOn) {
+      this.audio.playSfx('engine_start');
+    }
+    // Start realistic entering animation from player's current position to vehicle seat
+    this.driveTransition = 'entering';
+    this.transitionTimer = 0;
+    this.transitionStartPos.copy(this.playerPos);
+    const entry = this.spawnedVehicles.get(vehId);
+    if (entry) {
+      const rig = entry.mesh.userData.rig as VehicleRigHandles | undefined;
+      if (rig) {
+        this.transitionEndPos.copy(rig.seatLocalPos).applyMatrix4(entry.mesh.matrixWorld);
+      } else {
+        this.transitionEndPos.copy(entry.mesh.position);
+      }
+    }
+    this.emitTelemetry(true);
+  }
+
+  private attachPlayerToVehicle(vehId: string): void {
+    if (this.playerAttachedToVehId === vehId) return;
+    const entry = this.spawnedVehicles.get(vehId);
+    if (!entry) return;
+    const rig = entry.mesh.userData.rig as VehicleRigHandles | undefined;
+    const parent = rig?.bodyPivot ?? entry.mesh;
+    parent.add(this.playerRig.group);
+    if (rig) {
+      this.playerRig.group.position.copy(rig.seatLocalPos);
+    } else {
+      this.playerRig.group.position.set(0, 0.35, -0.1);
+    }
+    this.playerRig.group.rotation.set(0, 0, 0);
+    this.playerRig.group.visible = true;
+    this.playerAttachedToVehId = vehId;
+  }
+
+  private detachPlayerFromVehicle(): void {
+    if (!this.playerAttachedToVehId) return;
+    this.scene.add(this.playerRig.group);
+    this.playerRig.group.rotation.set(0, this.playerYaw + Math.PI, 0);
+    this.playerRig.group.position.copy(this.playerPos);
+    this.playerAttachedToVehId = null;
+  }
+
+  // --- PUBLIC IMPERATIVE DRIVING CONTROLS (instant response, zero React lag!) ---
+  public setDriveInput(patch: Partial<{ throttle: number; brake: number; steer: number }>): void {
+    if (patch.throttle !== undefined) this.driveInput.throttle = THREE.MathUtils.clamp(patch.throttle, 0, 1);
+    if (patch.brake !== undefined) this.driveInput.brake = THREE.MathUtils.clamp(patch.brake, 0, 1);
+    if (patch.steer !== undefined) this.driveInput.steer = THREE.MathUtils.clamp(patch.steer, -1, 1);
+  }
+
+  public toggleEngine(): void {
+    const vehId = this.state.activeVehicleId;
+    if (!vehId) return;
+    const ov = this.state.ownedVehicles.find((v) => v.id === vehId);
+    const cat = ov ? VEHICLE_BY_ID[ov.catalogId] : null;
+    if (!cat || cat.type === 'bicycle') return;
+    if (!this.engineOn && this.liveFuel <= 0.2) {
+      this.audio.playSfx('error');
+      this.emitTelemetry(true);
+      return;
+    }
+    this.engineOn = !this.engineOn;
+    this.audio.playSfx(this.engineOn ? 'engine_start' : 'engine_stop');
+    this.emitTelemetry(true);
+  }
+
+  public toggleHeadlights(): void {
+    this.headlightsOn = !this.headlightsOn;
+    this.audio.playSfx('switch');
+    this.emitTelemetry(true);
+  }
+
+  public setTurnSignal(dir: TurnSignalState): void {
+    this.turnSignal = this.turnSignal === dir ? 'off' : dir;
+    this.blinkerTimer = 0;
+    this.blinkerLit = this.turnSignal !== 'off';
+    if (this.turnSignal !== 'off') this.audio.playSfx('blinker');
+    this.emitTelemetry(true);
+  }
+
+  public toggleReverseGear(): void {
+    this.reverseMode = !this.reverseMode;
+    this.audio.playSfx('switch');
+    this.emitTelemetry(true);
+  }
+
+  public honkHorn(): void {
+    const vehId = this.state.activeVehicleId;
+    if (!vehId) return;
+    const ov = this.state.ownedVehicles.find((v) => v.id === vehId);
+    const cat = ov ? VEHICLE_BY_ID[ov.catalogId] : null;
+    this.audio.playSfx(cat?.type === 'bicycle' ? 'bike_bell' : 'horn');
+  }
+
+  public cycleVehicleCamera(): void {
+    const order: VehicleCameraMode[] = ['chase', 'close', 'interior'];
+    const idx = order.indexOf(this.vehicleCamMode);
+    this.vehicleCamMode = order[(idx + 1) % order.length];
+    this.audio.playSfx('click');
+    this.emitTelemetry(true);
+  }
+
+  public requestExitVehicle(): void {
+    const vehId = this.state.activeVehicleId;
+    if (!vehId || this.driveTransition !== 'none') return;
+    const entry = this.spawnedVehicles.get(vehId);
+    this.detachPlayerFromVehicle();
+    this.driveSpeed = 0;
+    this.engineOn = false;
+    this.audio.updateEngineSound(null, false, 0);
+    this.audio.playSfx('door');
+    const exitSpot = this.getSafeExitSpot(vehId);
+    if (entry) {
+      this.transitionStartPos.copy(entry.mesh.position);
+      this.callbacks.onVehiclePosUpdate?.(vehId, entry.mesh.position.x, entry.mesh.position.z, entry.mesh.rotation.y);
+    }
+    this.callbacks.onVehicleFuelUpdate?.(vehId, this.liveFuel);
+    this.transitionEndPos.set(exitSpot.x, 0.16, exitSpot.z);
+    this.driveTransition = 'exiting';
+    this.transitionTimer = 0;
+    this.emitTelemetry(true);
+  }
+
+  private computeGear(vehicleType: 'car' | 'motorcycle' | 'bicycle'): DriveTelemetry['gear'] {
+    if (vehicleType === 'bicycle') {
+      if (Math.abs(this.driveSpeed) < 0.1) return 'N';
+      return this.driveSpeed < 0 ? 'R' : '1';
+    }
+    if (!this.engineOn && Math.abs(this.driveSpeed) < 0.1) return 'P';
+    if (this.reverseMode || this.driveSpeed < -0.25) return 'R';
+    const spdKmh = Math.abs(this.driveSpeed) * 8.5;
+    if (spdKmh < 1.5) return 'N';
+    if (spdKmh < 24) return '1';
+    if (spdKmh < 52) return '2';
+    if (spdKmh < 86) return '3';
+    return '4';
+  }
+
+  private emitTelemetry(force = false): void {
+    const vehId = this.state.activeVehicleId;
+    if (!vehId) {
+      if (force) this.callbacks.onDriveTelemetry?.(null);
+      return;
+    }
+    const ov = this.state.ownedVehicles.find((v) => v.id === vehId);
+    const cat = ov ? VEHICLE_BY_ID[ov.catalogId] : null;
+    if (!ov || !cat) return;
+    this.callbacks.onDriveTelemetry?.({
+      vehicleId: ov.id,
+      vehicleType: cat.type,
+      vehicleNameAr: `${cat.brandAr} ${cat.modelAr}`,
+      vehicleNameEn: `${cat.brandEn} ${cat.modelEn}`,
+      speedKmh: Math.round(Math.abs(this.driveSpeed) * 8.5),
+      gear: this.computeGear(cat.type),
+      engineOn: this.engineOn,
+      fuel: this.liveFuel,
+      headlightsOn: this.headlightsOn,
+      turnSignal: this.turnSignal,
+      blinkerLit: this.blinkerLit,
+      braking: this.driveInput.brake > 0.1 || this.keys.has('Space'),
+      reverseMode: this.reverseMode,
+      cameraMode: this.vehicleCamMode,
+      engineCond: ov.engineCond,
+      tireCond: ov.tireCond,
+      bodyCond: ov.bodyCond,
+      transitionState: this.driveTransition,
+    });
   }
 
   /** Spawns a real physical Taxi that drives along road waypoints to pick up the player! */
@@ -485,6 +742,10 @@ export class MefakEngine {
     this.workbenchYaw = Math.abs(norm - Math.PI) < Math.PI / 2 ? 0 : Math.PI;
   }
 
+  public zoomWorkbenchRadio(delta: number): void {
+    this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom + delta, 1.55, 4.1);
+  }
+
   public triggerNearestInteraction(): void {
     const nearest = this.findNearestInteractive();
     if (nearest) this.callbacks.onInteractTrigger(nearest);
@@ -493,6 +754,8 @@ export class MefakEngine {
   private bindEvents(): void {
     const dom = this.renderer.domElement;
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
@@ -505,12 +768,20 @@ export class MefakEngine {
 
   private onContextLost = (e: Event) => e.preventDefault();
 
+  private onOrientationChange = () => {
+    window.setTimeout(this.onResize, 120);
+    window.setTimeout(this.onResize, 320);
+  };
+
   private onResize = () => {
     if (this.disposed) return;
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const w = Math.max(1, this.container.clientWidth || window.visualViewport?.width || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.visualViewport?.height || window.innerHeight);
     this.camera.aspect = w / h;
+    // Keep narrow/wide landscape phones properly framed without stretching or cropping
+    this.camera.fov = w / h > 2.0 ? 54 : w / h < 1.5 ? 62 : 58;
     this.camera.updateProjectionMatrix();
+    this.applyPixelRatio();
     this.renderer.setSize(w, h);
   };
 
@@ -522,7 +793,19 @@ export class MefakEngine {
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.keys.add(e.code);
-    if (e.code === 'KeyE' && this.state.screen === 'playing' && !this.state.workbenchActive) {
+    if (this.state.screen !== 'playing' || this.state.workbenchActive) return;
+    if (this.state.activeVehicleId) {
+      if (e.code === 'KeyH') this.honkHorn();
+      else if (e.code === 'KeyL') this.toggleHeadlights();
+      else if (e.code === 'KeyV') this.cycleVehicleCamera();
+      else if (e.code === 'KeyR') this.toggleReverseGear();
+      else if (e.code === 'KeyI') this.toggleEngine();
+      else if (e.code === 'KeyQ') this.setTurnSignal('left');
+      else if (e.code === 'KeyE') this.setTurnSignal('right');
+      else if (e.code === 'KeyF') this.requestExitVehicle();
+      return;
+    }
+    if (e.code === 'KeyE') {
       this.triggerNearestInteraction();
     }
   };
@@ -807,6 +1090,10 @@ export class MefakEngine {
     this.world.applyTimeAndWeather(this.state.hour, this.state.minute, this.state.weather, dt, this.scene);
     this.radioRig.applyState(this.state.radioRepair, dt);
     this.benchRadio.applyState(this.state.radioRepair, dt);
+    this.benchRadio.setTutorialHighlights(
+      this.state.workbenchActive ? (this.state.tutorialHighlightParts ?? []) : [],
+      this.elapsed
+    );
     this.audio.tick(dt, this.state.screen === 'playing');
 
     if (this.state.screen === 'title') {
@@ -829,39 +1116,131 @@ export class MefakEngine {
       this.playerRig.group.visible = false;
       this.updateTaxi(dt);
     } else if (this.state.activeVehicleId) {
-      // --- REALISTIC DRIVING PHYSICS ---
+      // --- COMPLETE REALISTIC DRIVING SYSTEM (Car / Motorcycle / Bicycle) ---
       this.updateTaxi(dt);
-      this.playerRig.group.visible = false;
       const veh = this.state.ownedVehicles.find((v) => v.id === this.state.activeVehicleId);
       const entry = veh ? this.spawnedVehicles.get(veh.id) : undefined;
       if (veh && entry) {
         const cat = VEHICLE_BY_ID[veh.catalogId];
+        const vType = cat?.type ?? 'car';
+        const rig = entry.mesh.userData.rig as VehicleRigHandles | undefined;
+
+        // Handle smooth entering/exiting animations
+        if (this.driveTransition === 'entering') {
+          this.transitionTimer += dt;
+          const p = Math.min(1, this.transitionTimer / 0.42);
+          const ease = p * (2 - p);
+          this.detachPlayerFromVehicle();
+          this.playerRig.group.visible = true;
+          this.playerRig.group.position.lerpVectors(this.transitionStartPos, entry.mesh.position, ease);
+          this.playerRig.group.position.y = 0.16 + Math.sin(p * Math.PI) * 0.25;
+          this.playerRig.group.rotation.y = entry.mesh.rotation.y;
+          this.playerRig.updatePose('walk', this.elapsed * 1.4, 0);
+          if (p >= 1) {
+            this.driveTransition = 'none';
+            this.attachPlayerToVehicle(veh.id);
+            this.emitTelemetry(true);
+          }
+        } else if (this.driveTransition === 'exiting') {
+          this.transitionTimer += dt;
+          const p = Math.min(1, this.transitionTimer / 0.4);
+          const ease = p * (2 - p);
+          this.playerRig.group.visible = true;
+          this.playerRig.group.position.lerpVectors(this.transitionStartPos, this.transitionEndPos, ease);
+          this.playerRig.group.position.y = 0.16 + Math.sin(p * Math.PI) * 0.22;
+          this.playerRig.updatePose('walk', this.elapsed * 1.4, 0);
+          if (p >= 1) {
+            this.driveTransition = 'none';
+            this.playerPos.copy(this.transitionEndPos);
+            const doneId = veh.id;
+            const ex = this.transitionEndPos.x;
+            const ez = this.transitionEndPos.z;
+            this.callbacks.onExitVehicleComplete?.(doneId, ex, ez);
+          }
+        } else {
+          // Ensure player stays visibly seated inside/on the vehicle!
+          this.attachPlayerToVehicle(veh.id);
+        }
+
+        // Compute vehicle specs (mass, condition, upgrades, fuel)
         const perfMult = 1 + (veh.perfLevel - 1) * 0.16;
         const condFactor = 0.55 + ((veh.engineCond + veh.tireCond) / 200) * 0.45;
         const maxSpeedMs = ((cat?.maxSpeedKmh ?? 95) / 8.5) * perfMult * condFactor;
-        const accelRate = (cat?.accel ?? 8) * perfMult;
+        const accelRate = (cat?.accel ?? 8) * perfMult * (vType === 'bicycle' ? 1.15 : 1.0);
         const steerRate = (cat?.handling ?? 2.5) * condFactor;
 
-        let throttle = this.joyVec.y;
-        let steer = this.joyVec.x;
-        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
-        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 1;
-        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer += 1;
-        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer -= 1;
+        // Combine touch driving buttons + keyboard + optional joystick
+        let throttleCmd = this.driveInput.throttle;
+        let brakeCmd = this.driveInput.brake;
+        let steerCmd = this.driveInput.steer;
 
-        if (Math.abs(throttle) > 0.05) {
-          this.driveSpeed = THREE.MathUtils.clamp(this.driveSpeed + throttle * accelRate * dt, -maxSpeedMs * 0.45, maxSpeedMs);
+        if (Math.abs(this.joyVec.y) > 0.05) {
+          if (this.joyVec.y > 0) throttleCmd = Math.max(throttleCmd, this.joyVec.y);
+          else brakeCmd = Math.max(brakeCmd, -this.joyVec.y);
+        }
+        if (Math.abs(this.joyVec.x) > 0.05) steerCmd = this.joyVec.x;
+
+        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttleCmd = 1;
+        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) brakeCmd = 1;
+        if (this.keys.has('Space')) brakeCmd = 1;
+        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steerCmd = 1;
+        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steerCmd = -1;
+
+        const isDrivingActive = this.driveTransition === 'none';
+        const canThrottle = isDrivingActive && (vType === 'bicycle' || (this.engineOn && this.liveFuel > 0.05));
+
+        if (!isDrivingActive) {
+          this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed, 0, 5.0, dt);
+        } else if (brakeCmd > 0.1) {
+          // If nearly stopped and NOT pressing throttle, allow natural reverse on S/brake hold
+          if (Math.abs(this.driveSpeed) < 0.35 && this.reverseMode && throttleCmd < 0.1) {
+            this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed, 0, 6.0, dt);
+          } else if (this.driveSpeed > 0.18) {
+            // Braking from forward motion
+            this.driveSpeed = Math.max(0, this.driveSpeed - accelRate * 1.95 * brakeCmd * dt);
+            this.drivePitch = THREE.MathUtils.damp(this.drivePitch, 0.032, 8, dt);
+          } else if (this.driveSpeed < -0.18 && !this.reverseMode) {
+            // Braking from reverse motion
+            this.driveSpeed = Math.min(0, this.driveSpeed + accelRate * 1.8 * brakeCmd * dt);
+            this.drivePitch = THREE.MathUtils.damp(this.drivePitch, -0.024, 8, dt);
+          } else if (canThrottle && (this.keys.has('KeyS') || this.keys.has('ArrowDown') || vType === 'bicycle' || this.reverseMode)) {
+            // Push backwards / reverse gear
+            this.driveSpeed = THREE.MathUtils.clamp(this.driveSpeed - accelRate * 0.55 * brakeCmd * dt, -maxSpeedMs * 0.4, maxSpeedMs);
+          } else {
+            this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed, 0, 6.0, dt);
+          }
+        } else if (throttleCmd > 0.05 && canThrottle) {
+          const dir = this.reverseMode ? -1 : 1;
+          const cap = this.reverseMode ? maxSpeedMs * 0.42 : maxSpeedMs;
+          this.driveSpeed = THREE.MathUtils.clamp(this.driveSpeed + dir * throttleCmd * accelRate * dt, -maxSpeedMs * 0.42, cap);
+          this.drivePitch = THREE.MathUtils.damp(this.drivePitch, dir > 0 ? -0.022 : 0.018, 6, dt);
         } else {
-          this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed, 0, 2.8, dt);
+          // Coasting drag (heavier resistance for bicycles)
+          const drag = vType === 'bicycle' ? 2.4 : 1.45;
+          this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed, 0, drag, dt);
+          this.drivePitch = THREE.MathUtils.damp(this.drivePitch, 0, 6, dt);
         }
 
-        if (Math.abs(this.driveSpeed) > 0.15) {
+        // Fuel consumption for cars & motorcycles (bicycles burn ZERO fuel!)
+        if (vType !== 'bicycle' && this.engineOn && isDrivingActive) {
+          const burnRate = (0.04 + Math.abs(this.driveSpeed) * 0.075 + throttleCmd * 0.14) * (vType === 'motorcycle' ? 0.65 : 1.0);
+          this.liveFuel = Math.max(0, this.liveFuel - burnRate * dt);
+          if (this.liveFuel <= 0.01) {
+            this.liveFuel = 0;
+            this.engineOn = false;
+            this.audio.playSfx('engine_stop');
+            this.callbacks.onVehicleFuelUpdate?.(veh.id, 0);
+            this.emitTelemetry(true);
+          }
+        }
+
+        // Speed-sensitive steering & visual smoothing
+        this.driveSteerAngle = THREE.MathUtils.damp(this.driveSteerAngle, steerCmd, 9, dt);
+        if (Math.abs(this.driveSpeed) > 0.12) {
           const dirSign = this.driveSpeed >= 0 ? 1 : -1;
-          const speedRatio = Math.min(1, Math.abs(this.driveSpeed) / 3.5);
-          entry.mesh.rotation.y -= steer * steerRate * speedRatio * dirSign * dt;
-          this.driveRoll = THREE.MathUtils.damp(this.driveRoll, -steer * 0.055 * speedRatio, 6, dt);
-        } else {
-          this.driveRoll = THREE.MathUtils.damp(this.driveRoll, 0, 6, dt);
+          const speedRatio = Math.min(1, Math.abs(this.driveSpeed) / 3.2);
+          const highSpeedDamp = 1 / (1 + Math.abs(this.driveSpeed) * 0.055);
+          entry.mesh.rotation.y -= this.driveSteerAngle * steerRate * speedRatio * highSpeedDamp * dirSign * dt;
         }
 
         const fx = Math.sin(entry.mesh.rotation.y);
@@ -875,44 +1254,158 @@ export class MefakEngine {
           entry.mesh.position.z = nz;
         } else {
           const impact = Math.abs(this.driveSpeed);
-          if (impact > 2.2) {
-            this.driveBounce = Math.min(0.18, impact * 0.02);
+          if (impact > 2.0) {
+            this.driveBounce = Math.min(0.18, impact * 0.022);
             this.audio.playSfx('error');
-            const bodyLoss = Math.min(12, Math.round(impact * 1.1));
-            const engLoss = Math.min(6, Math.round(impact * 0.5));
+            const bodyLoss = Math.min(12, Math.round(impact * 1.15));
+            const engLoss = Math.min(6, Math.round(impact * 0.52));
             const tireLoss = Math.min(4, Math.round(impact * 0.35));
             this.callbacks.onVehicleDamage?.(veh.id, bodyLoss, engLoss, tireLoss);
           }
           this.driveSpeed = -this.driveSpeed * 0.28;
         }
 
-        // Suspension bounce & body roll
+        // Suspension bounce, pitch & body roll / two-wheeler leaning
         this.driveBounce = THREE.MathUtils.damp(this.driveBounce, 0, 8, dt);
-        const roadVibration = Math.abs(this.driveSpeed) > 0.5 ? Math.sin(this.elapsed * 18) * 0.012 : 0;
+        const speedNorm = Math.min(1, Math.abs(this.driveSpeed) / Math.max(1, maxSpeedMs));
+        const targetRoll =
+          vType === 'car'
+            ? -this.driveSteerAngle * 0.05 * speedNorm
+            : -this.driveSteerAngle * (vType === 'motorcycle' ? 0.34 : 0.26) * Math.min(1, Math.abs(this.driveSpeed) / 3.0);
+        this.driveRoll = THREE.MathUtils.damp(this.driveRoll, targetRoll, 7, dt);
+        const roadVibration = Math.abs(this.driveSpeed) > 0.5 ? Math.sin(this.elapsed * 20) * 0.01 : 0;
         entry.mesh.position.y = Math.abs(this.driveBounce) + roadVibration;
-        entry.mesh.rotation.z = this.driveRoll;
+
+        // Update articulated rig: wheel spin, front steering, steering wheel, lean, headlights, brake lights, blinkers
+        const wheelRadius = rig?.wheelRadius ?? 0.33;
+        this.wheelSpinAngle += (this.driveSpeed * dt) / wheelRadius;
+        if (rig) {
+          for (const w of rig.wheels) {
+            w.rotation.x = this.wheelSpinAngle;
+          }
+          for (const p of rig.frontSteerPivots) {
+            p.rotation.y = -this.driveSteerAngle * (vType === 'car' ? 0.42 : 0.5);
+          }
+          if (rig.steeringWheel) {
+            rig.steeringWheel.rotation.z = this.driveSteerAngle * 1.45;
+          }
+          if (rig.leanPivot) {
+            rig.leanPivot.rotation.z = this.driveRoll;
+            rig.leanPivot.rotation.x = this.drivePitch * 0.5;
+          } else {
+            rig.bodyPivot.rotation.z = this.driveRoll;
+            rig.bodyPivot.rotation.x = this.drivePitch;
+          }
+
+          // Headlights + SpotLight beam
+          for (const hl of rig.headlightMats) {
+            hl.emissiveIntensity = this.headlightsOn ? 2.4 : 0.25;
+          }
+          if (rig.headlightBeam) {
+            rig.headlightBeam.intensity = this.headlightsOn ? 34 : 0;
+          }
+
+          // Brake lights brighten when braking or reversing
+          const brakingNow = brakeCmd > 0.1 || this.reverseMode;
+          for (const bl of rig.brakeLightMats) {
+            bl.emissiveIntensity = brakingNow ? 2.6 : this.headlightsOn ? 0.9 : 0.25;
+          }
+
+          // Turn signals blinking logic + tick sound
+          if (this.turnSignal !== 'off') {
+            this.blinkerTimer += dt;
+            if (this.blinkerTimer >= 0.42) {
+              this.blinkerTimer = 0;
+              this.blinkerLit = !this.blinkerLit;
+              if (this.blinkerLit) this.audio.playSfx('blinker');
+            }
+          } else {
+            this.blinkerLit = false;
+          }
+          for (const lm of rig.leftSignalMats) {
+            lm.emissiveIntensity = this.turnSignal === 'left' && this.blinkerLit ? 2.6 : 0.05;
+          }
+          for (const rm of rig.rightSignalMats) {
+            rm.emissiveIntensity = this.turnSignal === 'right' && this.blinkerLit ? 2.6 : 0.05;
+          }
+        }
+
+        // Update seated player pose (car steering / motorcycle crouch / bicycle pedaling!)
+        if (this.driveTransition === 'none') {
+          if (vType === 'bicycle') {
+            this.pedalPhase += this.driveSpeed * dt * 2.4;
+            this.playerRig.updatePose('ride_bike', this.pedalPhase, this.driveSteerAngle);
+          } else if (vType === 'motorcycle') {
+            this.playerRig.updatePose('ride_moto', this.elapsed, this.driveSteerAngle);
+          } else {
+            this.playerRig.updatePose('drive_car', this.elapsed, this.driveSteerAngle);
+          }
+        }
+
+        // Keep engine sound synced
+        this.audio.updateEngineSound(vType, this.engineOn && this.driveTransition === 'none', speedNorm);
 
         // Keep player coordinates synced with vehicle
         this.playerPos.set(entry.mesh.position.x, 0.2, entry.mesh.position.z);
         this.playerYaw = entry.mesh.rotation.y + Math.PI;
 
-        // Dynamic chase camera
-        const camBack = cat?.type === 'car' ? 6.2 : 4.2;
-        const camUp = cat?.type === 'car' ? 2.9 : 2.2;
-        const targetCamX = entry.mesh.position.x - fx * camBack;
-        const targetCamZ = entry.mesh.position.z - fz * camBack;
-        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 8, dt);
-        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camUp, 8, dt);
-        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 8, dt);
-        this.camera.lookAt(entry.mesh.position.x + fx * 2.5, 1.0, entry.mesh.position.z + fz * 2.5);
+        // 3-Mode collision-safe vehicle camera: chase | close | interior
+        if (this.vehicleCamMode === 'interior' && rig?.interiorCamPos && rig?.interiorLookAt && this.driveTransition === 'none') {
+          const camWorld = rig.interiorCamPos.clone().applyMatrix4(entry.mesh.matrixWorld);
+          const lookWorld = rig.interiorLookAt.clone().applyMatrix4(entry.mesh.matrixWorld);
+          this.camera.position.copy(camWorld);
+          this.camera.lookAt(lookWorld);
+          // Hide own player head mesh only in interior car view so windshield stays clear
+          this.playerRig.group.visible = vType !== 'car';
+        } else {
+          this.playerRig.group.visible = true;
+          const baseBack =
+            this.vehicleCamMode === 'close'
+              ? vType === 'car'
+                ? 4.4
+                : 3.1
+              : vType === 'car'
+              ? 6.6
+              : 4.4;
+          const camUp =
+            this.vehicleCamMode === 'close'
+              ? vType === 'car'
+                ? 2.2
+                : 1.85
+              : vType === 'car'
+              ? 3.05
+              : 2.35;
+          // Ray-step backwards from vehicle to pull camera in before walls
+          let safeBack = baseBack;
+          for (let step = 1.1; step <= baseBack; step += 0.45) {
+            if (this.collidesStatic(entry.mesh.position.x - fx * step, entry.mesh.position.z - fz * step, 0.35)) {
+              safeBack = Math.max(1.8, step - 0.45);
+              break;
+            }
+          }
+          const targetCamX = entry.mesh.position.x - fx * safeBack;
+          const targetCamZ = entry.mesh.position.z - fz * safeBack;
+          this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetCamX, 8, dt);
+          this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camUp, 8, dt);
+          this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetCamZ, 8, dt);
+          this.camera.lookAt(entry.mesh.position.x + fx * 2.4, vType === 'car' ? 1.05 : 1.18, entry.mesh.position.z + fz * 2.4);
+        }
 
-        if (now - this.lastSpeedReport > 140) {
+        if (now - this.lastSpeedReport > 120) {
           this.lastSpeedReport = now;
           this.callbacks.onDriveSpeedChange?.(Math.round(Math.abs(this.driveSpeed) * 8.5));
         }
-        if (now - this.lastVehPosReport > 600) {
+        if (now - this.lastTelemetryReport > 110) {
+          this.lastTelemetryReport = now;
+          this.emitTelemetry(false);
+        }
+        if (now - this.lastVehPosReport > 650) {
           this.lastVehPosReport = now;
           this.callbacks.onVehiclePosUpdate?.(veh.id, entry.mesh.position.x, entry.mesh.position.z, entry.mesh.rotation.y);
+        }
+        if (vType !== 'bicycle' && now - this.lastFuelReport > 1400) {
+          this.lastFuelReport = now;
+          this.callbacks.onVehicleFuelUpdate?.(veh.id, Math.round(this.liveFuel * 10) / 10);
         }
         this.reportZone(false);
       }
@@ -1012,6 +1505,8 @@ export class MefakEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
@@ -1020,6 +1515,7 @@ export class MefakEngine {
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.audio.updateEngineSound(null, false, 0);
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

@@ -47,6 +47,9 @@ export interface ProceduralTextures {
   faceToneC: THREE.CanvasTexture;
   posterEgypt: THREE.CanvasTexture;
   speakerNormal: THREE.DataTexture;
+  licensePlate: THREE.CanvasTexture;
+  shutterAlbedo: THREE.CanvasTexture;
+  shutterNormal: THREE.DataTexture;
   dispose: () => void;
 }
 
@@ -377,8 +380,23 @@ function createAsphaltSet(size = 512): {
     hctx.stroke();
   }
 
+  // Organic damp/puddle roughness patches for realistic rain & specular variation
+  for (let i = 0; i < 14; i++) {
+    const px = 65 + rand() * (size - 130);
+    const py = rand() * size;
+    const pr = 22 + rand() * 52;
+    const pg = rctx.createRadialGradient(px, py, 2, px, py, pr);
+    pg.addColorStop(0, 'rgba(38,38,38,0.68)');
+    pg.addColorStop(0.65, 'rgba(92,92,92,0.38)');
+    pg.addColorStop(1, 'rgba(200,200,200,0)');
+    rctx.fillStyle = pg;
+    rctx.beginPath();
+    rctx.arc(px, py, pr, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
   // Faded Egyptian road dashed centerline
-  ctx.fillStyle = 'rgba(232, 192, 92, 0.55)';
+  ctx.fillStyle = 'rgba(232, 192, 92, 0.62)';
   for (let dy = 20; dy < size; dy += 160) {
     ctx.fillRect(248, dy, 16, 86);
   }
@@ -1030,6 +1048,61 @@ function createContactShadowCanvas(): HTMLCanvasElement {
   return c;
 }
 
+function createLicensePlate(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, 256, 128);
+  // Classic Egyptian blue top strip
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(4, 4, 248, 42);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, 250, 122);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 24px Cairo, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('مـصـر   EGYPT', 128, 33);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 42px Cairo, monospace';
+  ctx.fillText('ق ن ط  ٤٨٢', 128, 96);
+  return c;
+}
+
+function createShutterSet(): { albedo: HTMLCanvasElement; height: HTMLCanvasElement } {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const hc = document.createElement('canvas');
+  hc.width = size;
+  hc.height = size;
+  const hctx = hc.getContext('2d')!;
+  const slats = 18;
+  const sh = size / slats;
+  const rand = mulberry32(707);
+  for (let i = 0; i < slats; i++) {
+    const y = i * sh;
+    const tone = 82 + Math.floor((rand() - 0.5) * 16);
+    const g = ctx.createLinearGradient(0, y, 0, y + sh);
+    g.addColorStop(0, `rgb(${tone + 18},${tone + 20},${tone + 24})`);
+    g.addColorStop(0.55, `rgb(${tone},${tone + 3},${tone + 8})`);
+    g.addColorStop(1, `rgb(${tone - 28},${tone - 26},${tone - 22})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, size, sh);
+    const hg = hctx.createLinearGradient(0, y, 0, y + sh);
+    hg.addColorStop(0, '#c8c8c8');
+    hg.addColorStop(0.8, '#888888');
+    hg.addColorStop(1, '#262626');
+    hctx.fillStyle = hg;
+    hctx.fillRect(0, y, size, sh);
+  }
+  return { albedo: c, height: hc };
+}
+
 function createRugCanvas(): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -1154,6 +1227,15 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     speakerGrille: reg(finalizeSRGB(spkSet.albedo, aniso)),
     speakerNormal: reg(heightCanvasToNormal(spkSet.height, 2.6)),
     contactShadow: reg(finalizeSRGB(createContactShadowCanvas(), aniso)),
+    licensePlate: reg(finalizeSRGB(createLicensePlate(), aniso)),
+    shutterAlbedo: (() => {
+      const s = createShutterSet();
+      return reg(finalizeSRGB(s.albedo, aniso));
+    })(),
+    shutterNormal: (() => {
+      const s = createShutterSet();
+      return reg(heightCanvasToNormal(s.height, 3.0));
+    })(),
     signWorkshop: reg(
       finalizeSRGB(
         createShopSign('#0f2342', '#f5a623', 'ورشة مِفَك', 'تصليح راديو وإلكترونيات', '#fbbf24', '#f8fafc'),

@@ -53,7 +53,7 @@ export function KitchenModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/72">
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-[#101c2a] border-2 border-[#f59e0b]/55 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#101c2a] border-2 border-[#f59e0b]/55 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#1b2e42] border-b border-white/10">
           <div className="flex items-center gap-3">
             <ChefHat className="w-5 h-5 text-[#fbbf24]" />

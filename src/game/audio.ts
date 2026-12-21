@@ -14,6 +14,9 @@ export class MefakAudioEngine {
   private musicTimer = 0;
   private musicStep = 0;
   private unlocked = false;
+  private engineOsc: OscillatorNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
 
   // Gentle oud-inspired Hijaz motif frequencies (D4, Eb4, F#4, G4, A4, Bb4, C#5, D5)
   private readonly hijazScale = [293.66, 311.13, 369.99, 392.0, 440.0, 466.16, 554.37, 587.33];
@@ -291,6 +294,11 @@ export class MefakAudioEngine {
       | 'radio_on'
       | 'radio_static'
       | 'success'
+      | 'horn'
+      | 'engine_start'
+      | 'engine_stop'
+      | 'blinker'
+      | 'bike_bell'
   ): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.settings.muted) return;
@@ -384,7 +392,72 @@ export class MefakAudioEngine {
         notes.forEach((n, idx) => this.tone(n, 'triangle', 0.24, 0.22, now + idx * 0.08));
         break;
       }
+      case 'horn': {
+        // Punchy dual-tone Egyptian street horn
+        this.tone(392, 'sawtooth', 0.22, 0.2, now);
+        this.tone(493.88, 'sawtooth', 0.22, 0.16, now);
+        break;
+      }
+      case 'engine_start': {
+        this.noiseBurst(260, 0.35, 0.2, now);
+        this.tone(68, 'sawtooth', 0.18, 0.22, now, 118);
+        this.tone(112, 'sawtooth', 0.32, 0.2, now + 0.16, 86);
+        break;
+      }
+      case 'engine_stop': {
+        this.tone(92, 'sawtooth', 0.28, 0.16, now, 38);
+        break;
+      }
+      case 'blinker': {
+        this.tone(1320, 'square', 0.022, 0.07, now, 980);
+        break;
+      }
+      case 'bike_bell': {
+        this.tone(2480, 'sine', 0.26, 0.22, now);
+        this.tone(2960, 'sine', 0.22, 0.14, now + 0.09);
+        break;
+      }
     }
+  }
+
+  public updateEngineSound(
+    vehicleType: 'car' | 'motorcycle' | 'bicycle' | null,
+    engineOn: boolean,
+    speedRatio: number
+  ): void {
+    if (!this.ctx || !this.sfxGain || !this.unlocked) return;
+    const active = vehicleType !== null && vehicleType !== 'bicycle' && engineOn && !this.settings.muted;
+    const now = this.ctx.currentTime;
+
+    if (!active) {
+      if (this.engineGain) {
+        this.engineGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      }
+      return;
+    }
+
+    if (!this.engineOsc || !this.engineGain || !this.engineFilter) {
+      this.engineOsc = this.ctx.createOscillator();
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineGain = this.ctx.createGain();
+      this.engineOsc.type = 'sawtooth';
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.Q.value = 2.2;
+      this.engineGain.gain.value = 0.0001;
+      this.engineOsc.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain);
+      this.engineGain.connect(this.sfxGain);
+      this.engineOsc.start(now);
+    }
+
+    const baseFreq = vehicleType === 'motorcycle' ? 76 : 48;
+    const targetFreq = baseFreq + Math.min(1, Math.max(0, speedRatio)) * (vehicleType === 'motorcycle' ? 148 : 88);
+    const targetCutoff = vehicleType === 'motorcycle' ? 520 + speedRatio * 900 : 280 + speedRatio * 560;
+    const targetVol = 0.09 + Math.min(1, speedRatio) * 0.09;
+
+    this.engineOsc.frequency.setTargetAtTime(targetFreq, now, 0.08);
+    this.engineFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
+    this.engineGain.gain.setTargetAtTime(targetVol, now, 0.1);
   }
 
   public speakLine(text: string, lang: 'ar-eg' | 'en'): void {

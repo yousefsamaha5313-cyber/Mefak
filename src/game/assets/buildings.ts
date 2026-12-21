@@ -61,11 +61,11 @@ export function createArchSharedMats(textures: ProceduralTextures): ArchSharedMa
       metalness: 0.04,
     }),
     corrugatedMat: new THREE.MeshStandardMaterial({
-      map: textures.corrugatedAlbedo,
-      normalMap: textures.corrugatedNormal,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      roughness: 0.52,
-      metalness: 0.72,
+      map: textures.shutterAlbedo,
+      normalMap: textures.shutterNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.46,
+      metalness: 0.78,
     }),
     railingMat: new THREE.MeshStandardMaterial({
       map: textures.railingAlpha,

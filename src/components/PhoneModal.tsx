@@ -81,42 +81,44 @@ export function PhoneModal({
   const WIcon = weather === 'rainy' ? CloudRain : weather === 'cloudy' ? Cloud : weather === 'dusty' ? Wind : Sun;
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/68">
-      {/* Realistic compact phone chassis */}
-      <div className="w-[330px] max-w-full h-[600px] max-h-[90vh] rounded-[36px] bg-[#090d14] border-4 border-[#334155] p-2.5 shadow-2xl flex flex-col">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center safe-pad-modal bg-black/68">
+      {/* Landscape-first horizontal phone chassis */}
+      <div className="w-[min(94vw,760px)] h-[min(86dvh,420px)] rounded-[28px] bg-[#090d14] border-4 border-[#334155] p-2 shadow-2xl flex flex-col">
         <div
-          className="relative flex-1 rounded-[26px] overflow-hidden flex flex-col"
+          className="relative flex-1 rounded-[20px] overflow-hidden flex flex-col"
           style={{ background: wp.cssBackground }}
         >
-          {/* Phone status bar */}
-          <div className="flex items-center justify-between px-4 py-2 text-[11px] font-num font-semibold text-white bg-black/25">
+          {/* Compact landscape phone status bar */}
+          <div className="flex items-center justify-between px-4 py-1.5 text-[11px] font-num font-semibold text-white bg-black/30 shrink-0">
             <span>{pad2(time.hour)}:{pad2(time.minute)}</span>
-            <div className="w-16 h-3 rounded-full bg-black/70" />
+            <div className="w-14 h-2 rounded-full bg-black/65" />
             <span>{temperature}°C</span>
           </div>
 
           {subApp === 'home' ? (
-            <div className="flex-1 flex flex-col justify-between p-4">
-              {/* Hero clock & balance widget */}
-              <div className="text-center mt-4">
-                <div className="font-num text-5xl font-bold text-white drop-shadow">
+            <div className="flex-1 flex flex-row items-center gap-4 p-3.5 sm:p-5 overflow-hidden">
+              {/* Start side: Hero clock, date, weather & balance */}
+              <div className="w-[38%] min-w-[170px] flex flex-col items-center justify-center text-center shrink-0">
+                <div className="font-num text-4xl sm:text-5xl font-bold text-white drop-shadow leading-none">
                   {pad2(time.hour)}:{pad2(time.minute)}
                 </div>
-                <div className="text-xs text-white/90 mt-1">
-                  {t(lang, 'dayLabel')} {time.day} · {pad2(time.day)}/{pad2(time.month)}/{time.year} · {getTimeOfDayLabel(lang, time.hour)}
+                <div className="text-[11px] text-white/90 mt-1.5 leading-snug">
+                  {t(lang, 'dayLabel')} {time.day} · {pad2(time.day)}/{pad2(time.month)}/{time.year}
+                  <br />
+                  {getTimeOfDayLabel(lang, time.hour)}
                 </div>
-                <div className="mt-4 mx-auto inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-black/45 border border-white/20">
-                  <WIcon className="w-4 h-4 text-[#fbbf24]" />
-                  <span className="text-xs text-white">{getWeatherLabel(lang, weather)}</span>
+                <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/45 border border-white/20 text-[11px]">
+                  <WIcon className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" />
+                  <span className="text-white truncate max-w-[78px]">{getWeatherLabel(lang, weather)}</span>
                   <span className="text-white/40">·</span>
-                  <span className="font-num text-xs font-bold text-[#fbbf24]">
+                  <span className="font-num font-bold text-[#fbbf24]">
                     {isUnlimitedMoney ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
                   </span>
                 </div>
               </div>
 
-              {/* Apps Grid */}
-              <div className="grid grid-cols-3 gap-3 mb-2">
+              {/* End side: Crisp horizontal 3x3 apps grid */}
+              <div className="flex-1 grid grid-cols-3 gap-2 sm:gap-3 content-center max-h-full overflow-y-auto mefak-scroll p-1">
                 {[
                   { label: t(lang, 'appStore'), icon: ShoppingBag, color: '#f5a623', onClick: onOpenStore },
                   { label: t(lang, 'appInventory'), icon: Backpack, color: '#38bdf8', onClick: onOpenInventory },
@@ -134,15 +136,15 @@ export function PhoneModal({
                       key={app.label}
                       type="button"
                       onClick={app.onClick}
-                      className="flex flex-col items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+                      className="flex flex-col items-center gap-1 py-1 cursor-pointer active:scale-95 transition-transform"
                     >
                       <div
-                        className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg border border-white/20"
+                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shadow-lg border border-white/20"
                         style={{ backgroundColor: app.color }}
                       >
-                        <Icon className="w-6 h-6 text-[#0a1628]" />
+                        <Icon className="w-5 h-5 sm:w-6 sm:h-6 text-[#0a1628]" />
                       </div>
-                      <span className="text-[11px] font-bold text-white drop-shadow truncate max-w-full">
+                      <span className="text-[10px] sm:text-[11px] font-bold text-white drop-shadow truncate max-w-full">
                         {app.label}
                       </span>
                     </button>

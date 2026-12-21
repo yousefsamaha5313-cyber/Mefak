@@ -95,7 +95,7 @@ export function FridgeStorageModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center p-3 bg-black/75">
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#38bdf8]/60 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#38bdf8]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f2942] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <Refrigerator className="w-5 h-5 text-[#38bdf8]" />

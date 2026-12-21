@@ -93,6 +93,7 @@ export interface WorldHandles {
   applyFurniture: (placed: PlacedFurniture[]) => void;
   applyTimeAndWeather: (hour: number, minute: number, weather: WeatherType, dt: number, scene: THREE.Scene) => void;
   updateLivingWorld: (dt: number, elapsed: number, blockedRects?: ColliderBox[]) => void;
+  setGraphicsOverrides?: (opts: { cloudQuality?: 'low' | 'high'; reflectionsEnabled?: boolean }) => void;
 }
 
 export function buildEgyptianWorld(
@@ -221,9 +222,11 @@ export function buildEgyptianWorld(
     uTime: { value: 0 },
     uCloudCover: { value: 0.38 },
     uNightAmount: { value: 0.0 },
+    uCloudDetail: { value: isSoftwareGl ? 0.0 : 1.0 },
   };
+  let reflectionsEnabled = true;
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(160, 28, 18),
+    new THREE.SphereGeometry(165, 36, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -244,6 +247,7 @@ export function buildEgyptianWorld(
         uniform float uTime;
         uniform float uCloudCover;
         uniform float uNightAmount;
+        uniform float uCloudDetail;
         varying vec3 vWorldDir;
 
         float hash(vec2 p) {
@@ -259,12 +263,14 @@ export function buildEgyptianWorld(
             u.y
           );
         }
-        float fbm(vec2 p) {
+        float fbm(vec2 p, float detail) {
           float v = 0.0;
           float a = 0.5;
-          for (int i = 0; i < 4; i++) {
-            v += a * noise(p);
-            p *= 2.03;
+          mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+          for (int i = 0; i < 5; i++) {
+            float w = i >= 3 ? mix(0.35, 1.0, detail) : 1.0;
+            v += a * noise(p) * w;
+            p = rot * p * 2.04 + vec2(1.7, 9.2);
             a *= 0.5;
           }
           return v;
@@ -273,28 +279,57 @@ export function buildEgyptianWorld(
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.56));
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          col += uSunColor * pow(sunDot, 26.0) * 0.42;
-          col += uSunColor * pow(sunDot, 220.0) * 0.92;
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.52));
 
-          // Moving soft procedural clouds above horizon
-          if (dir.y > 0.04) {
-            vec2 cuv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.012, uTime * 0.005);
-            float c = fbm(cuv);
-            float mask = smoothstep(0.66 - uCloudCover * 0.34, 0.85, c) * smoothstep(0.04, 0.24, dir.y);
-            vec3 cloudCol = mix(vec3(0.96, 0.94, 0.91), uSunColor * 1.08, pow(sunDot, 4.0) * 0.55);
-            cloudCol = mix(cloudCol, vec3(0.18, 0.23, 0.34), uNightAmount * 0.78);
-            col = mix(col, cloudCol, mask * 0.78);
+          // Warm Cairo dust/horizon Rayleigh band near horizon
+          float horBand = pow(1.0 - h, 4.2);
+          col = mix(col, uHorizonColor * (1.06 - uNightAmount * 0.25), horBand * 0.45);
+
+          // Sun disc + Mie atmospheric scattering halo
+          vec3 sDir = normalize(uSunDir);
+          float sunDot = max(dot(dir, sDir), 0.0);
+          float mie = pow(sunDot, 12.0) * 0.28 + pow(sunDot, 52.0) * 0.46;
+          float sunDisc = smoothstep(0.9985, 0.9994, sunDot);
+          col += uSunColor * (mie + sunDisc * 1.45) * (1.0 - uNightAmount * 0.85);
+
+          // Cratered Moon disc opposite the sun at night
+          vec3 mDir = normalize(vec3(-sDir.x, max(0.28, -sDir.y * 0.7 + 0.52), -sDir.z));
+          float moonDot = dot(dir, mDir);
+          if (uNightAmount > 0.12 && moonDot > 0.994) {
+            float moonMask = smoothstep(0.9962, 0.9970, moonDot);
+            float moonHalo = pow(max(moonDot, 0.0), 160.0) * 0.42;
+            vec3 local = dir - mDir;
+            float crater = noise(local.xy * 120.0 + local.z * 85.0);
+            vec3 moonCol = mix(vec3(0.70, 0.74, 0.80), vec3(0.96, 0.95, 0.90), crater);
+            col += vec3(0.62, 0.74, 0.94) * moonHalo * uNightAmount;
+            col = mix(col, moonCol, moonMask * uNightAmount);
           }
 
-          // Subtle twinkling night stars
-          if (uNightAmount > 0.1 && dir.y > 0.12) {
-            vec2 suv = floor(dir.xz / dir.y * 130.0);
-            float s = hash(suv);
-            if (s > 0.9965) {
-              float tw = 0.65 + 0.35 * sin(uTime * 3.0 + s * 100.0);
-              col += vec3(0.9, 0.94, 1.0) * tw * uNightAmount * smoothstep(0.12, 0.4, dir.y);
+          // Domain-warped procedural clouds with sunlit silver rims & dark undersides
+          if (dir.y > 0.03) {
+            vec2 baseUv = dir.xz / (dir.y + 0.2) * 1.35 + vec2(uTime * 0.011, uTime * 0.004);
+            vec2 warp = vec2(fbm(baseUv * 0.6 + vec2(3.1, 1.4), uCloudDetail), fbm(baseUv * 0.6 + vec2(7.3, 4.9), uCloudDetail));
+            vec2 cuv = baseUv + (warp - 0.5) * 0.55;
+            float c = fbm(cuv, uCloudDetail);
+            float cLight = fbm(cuv + sDir.xz * 0.12, uCloudDetail);
+            float density = smoothstep(0.63 - uCloudCover * 0.34, 0.86, c) * smoothstep(0.03, 0.22, dir.y);
+            float selfShade = clamp((c - cLight) * 2.8 + 0.55, 0.0, 1.0);
+            vec3 darkUnder = mix(vec3(0.50, 0.55, 0.64), vec3(0.14, 0.17, 0.25), uNightAmount);
+            vec3 litTop = mix(vec3(0.99, 0.97, 0.94), uSunColor * 1.12, pow(sunDot, 3.0) * 0.62);
+            litTop = mix(litTop, vec3(0.28, 0.35, 0.48), uNightAmount * 0.72);
+            vec3 cloudCol = mix(darkUnder, litTop, selfShade);
+            float silverRim = pow(sunDot, 6.0) * (1.0 - density * 0.65) * smoothstep(0.0, 0.45, density);
+            cloudCol += uSunColor * silverRim * 0.45 * (1.0 - uNightAmount * 0.7);
+            col = mix(col, cloudCol, density * 0.84);
+          }
+
+          // Twinkling layered night star field
+          if (uNightAmount > 0.1 && dir.y > 0.1) {
+            vec2 suv1 = floor(dir.xz / dir.y * 145.0);
+            float s1 = hash(suv1);
+            if (s1 > 0.9958) {
+              float tw = 0.55 + 0.45 * sin(uTime * 3.2 + s1 * 120.0);
+              col += mix(vec3(0.86, 0.92, 1.0), vec3(1.0, 0.94, 0.82), fract(s1 * 37.0)) * tw * uNightAmount * smoothstep(0.1, 0.38, dir.y);
             }
           }
 
@@ -457,6 +492,56 @@ export function buildEgyptianWorld(
   bulbsInst.instanceMatrix.needsUpdate = true;
   bulbsInst.computeBoundingSphere();
   worldGroup.add(bulbsInst);
+
+  // Utility poles with cross-arms anchoring street cables + sidewalk garbage bins
+  const binGeo = new THREE.CylinderGeometry(0.24, 0.2, 0.72, 12);
+  const binLidGeo = new THREE.SphereGeometry(0.245, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
+  const binMat = new THREE.MeshStandardMaterial({ color: 0x263238, roughness: 0.65, metalness: 0.5 });
+  const binAccentMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.55, metalness: 0.25 });
+  [[-4.55, -7.2], [4.55, 8.6], [-4.55, 15.2], [4.55, -16.8]].forEach(([bx, bz]) => {
+    const binGrp = new THREE.Group();
+    const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.06, 12), archMats.darkMetalMat);
+    basePlate.position.y = 0.03;
+    const drum = new THREE.Mesh(binGeo, binMat);
+    drum.position.y = 0.4;
+    drum.castShadow = !isSoftwareGl;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.02, 6, 14), binAccentMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.75;
+    const lid = new THREE.Mesh(binLidGeo, binAccentMat);
+    lid.position.y = 0.74;
+    binGrp.add(basePlate, drum, rim, lid);
+    binGrp.position.set(bx, 0.16, bz);
+    worldGroup.add(binGrp);
+  });
+
+  // Concrete overhead utility poles along both curbs with sagging feeder wire
+  const poleCoords: [number, number][] = [[-7.35, -11], [-7.35, 5], [7.35, -3], [7.35, 13]];
+  poleCoords.forEach(([px, pz]) => {
+    const uPole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 7.0, 10), archMats.concreteMat);
+    uPole.position.set(px, 3.66, pz);
+    uPole.castShadow = !isSoftwareGl;
+    const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.35), archMats.darkMetalMat);
+    crossBar.position.set(px, 6.85, pz);
+    worldGroup.add(uPole, crossBar);
+    [-0.5, 0, 0.5].forEach((oz) => {
+      const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.12, 8), archMats.pvcMat);
+      ins.position.set(px, 6.97, pz + oz);
+      worldGroup.add(ins);
+    });
+  });
+  const sideCableW = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-7.35, 6.95, -11),
+    new THREE.Vector3(-7.35, 6.42, -3),
+    new THREE.Vector3(-7.35, 6.95, 5),
+  ]);
+  worldGroup.add(new THREE.Mesh(new THREE.TubeGeometry(sideCableW, 14, 0.018, 5, false), archMats.darkMetalMat));
+  const sideCableE = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(7.35, 6.95, -3),
+    new THREE.Vector3(7.35, 6.42, 5),
+    new THREE.Vector3(7.35, 6.95, 13),
+  ]);
+  worldGroup.add(new THREE.Mesh(new THREE.TubeGeometry(sideCableE, 14, 0.018, 5, false), archMats.darkMetalMat));
 
   // Realistic arching Egyptian Date Palm Trees
   worldGroup.add(buildDatePalm(textures, 7.2, 1).translateX(-8.2).translateZ(-15.5));
@@ -1139,17 +1224,32 @@ export function buildEgyptianWorld(
   grocPoster.rotation.y = Math.PI / 2;
   grocPoster.position.set(-7.37, 1.75, 3.5);
   worldGroup.add(grocSign, grocAwning, grocShutter, grocPoster);
-  // Outdoor produce crates with bright tomatoes/oranges
+  // Outdoor produce crates packed with sculpted tomatoes, oranges & limes
+  const fruitGeo = new THREE.SphereGeometry(0.068, 8, 6);
+  const fruitColors = [0xdc2626, 0xf97316, 0x65a30d];
   [4.8, 5.7, 6.6].forEach((cz, idx) => {
-    const crate = addBox(0.62, 0.36, 0.72, -6.65, 0.16, cz, furnMats.benchOak, false, true);
-    const prod = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.14, 0.64),
-      new THREE.MeshStandardMaterial({ color: idx === 0 ? 0xdc2626 : idx === 1 ? 0xf97316 : 0x65a30d, roughness: 0.75 })
-    );
-    prod.position.set(-6.65, 0.56, cz);
-    worldGroup.add(prod);
-    void crate;
+    addBox(0.62, 0.36, 0.72, -6.65, 0.16, cz, furnMats.benchOak, false, true);
+    const fMat = new THREE.MeshStandardMaterial({ color: fruitColors[idx], roughness: 0.42, metalness: 0.02 });
+    const inst = new THREE.InstancedMesh(fruitGeo, fMat, 18);
+    let fi = 0;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        for (let l = 0; l < 2; l++) {
+          dummy.position.set(
+            -6.82 + r * 0.16 + l * 0.04,
+            0.54 + l * 0.085,
+            cz - 0.21 + c * 0.2 + l * 0.03
+          );
+          dummy.scale.set(1, 0.92, 1);
+          dummy.updateMatrix();
+          inst.setMatrixAt(fi++, dummy.matrix);
+        }
+      }
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    worldGroup.add(inst);
   });
+  dummy.scale.set(1, 1, 1);
   interactives.push({
     prompt: { id: 'grocery', labelAr: 'بقالة البركة (اطلب ده)', labelEn: 'El-Baraka Grocery (Store)', actionType: 'grocery', icon: 'store', distance: 0 },
     pos: new THREE.Vector3(-6.2, 1.0, 6.0),
@@ -1323,35 +1423,69 @@ export function buildEgyptianWorld(
   addNpc({ outfit: 'galabeya', topColor: 0xc2b299, accentColor: 0x451a03, headwear: 'taqiya', faceVariant: 'B' }, 6.0, 2.55, 2.55, 2.55, 0, 'sit', true, 0);
   addNpc({ outfit: 'casual', topColor: 0x0f766e, bottomColor: 0x1e293b, headwear: 'bald_sides', faceVariant: 'C' }, 6.0, 6.24, 6.24, 6.24, 0, 'sit', true, Math.PI);
 
+  // Soft feathered radial contact shadow decal builder so vehicles feel firmly grounded on asphalt
+  const contactShadowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(5,7,10,0.68)');
+    grad.addColorStop(0.55, 'rgba(5,7,10,0.36)');
+    grad.addColorStop(1, 'rgba(5,7,10,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const makeContactShadow = (w: number, l: number) => {
+    const cs = new THREE.Mesh(new THREE.PlaneGeometry(w, l), contactShadowMat);
+    cs.rotation.x = -Math.PI / 2;
+    cs.position.y = 0.015;
+    return cs;
+  };
+
   // Contoured Cairo Taxi, Sedan, Cross-Street Traffic, Parked Car, Tok-Tok & Sidewalk Motorbike
   const taxi = buildSedanCar(0xfacc15, true);
+  taxi.add(makeContactShadow(2.2, 4.7));
   taxi.position.set(-2.0, 0, -18);
   worldGroup.add(taxi);
   vehicles.push({ group: taxi, axis: 'z', posMin: -44, posMax: 44, speed: 5.2, baseSpeed: 5.2, dir: 1, halfW: 0.98, halfD: 2.15 });
 
   const blueSedan = buildSedanCar(0x1e3a8a, false);
+  blueSedan.add(makeContactShadow(2.2, 4.7));
   blueSedan.position.set(2.0, 0, 20);
   blueSedan.rotation.y = Math.PI;
   worldGroup.add(blueSedan);
   vehicles.push({ group: blueSedan, axis: 'z', posMin: -44, posMax: 44, speed: 4.5, baseSpeed: 4.5, dir: -1, halfW: 0.98, halfD: 2.15 });
 
   const crossCar = buildSedanCar(0x0f766e, false);
+  crossCar.add(makeContactShadow(2.2, 4.7));
   crossCar.position.set(-30, 0, -20.0);
   crossCar.rotation.y = Math.PI / 2;
   worldGroup.add(crossCar);
   vehicles.push({ group: crossCar, axis: 'x', posMin: -44, posMax: 44, speed: 5.4, baseSpeed: 5.4, dir: 1, halfW: 2.15, halfD: 0.98 });
 
   const parkedCar = buildSedanCar(0xe5e7eb, false);
+  parkedCar.add(makeContactShadow(2.2, 4.7));
   parkedCar.position.set(-3.1, 0, -13.5);
   worldGroup.add(parkedCar);
   addCollider(-3.1, -13.5, 2.0, 4.3);
 
   const toktok = buildTokTok();
+  toktok.add(makeContactShadow(1.6, 2.5));
   toktok.position.set(-1.95, 0, 4.5);
   worldGroup.add(toktok);
   vehicles.push({ group: toktok, axis: 'z', posMin: -44, posMax: 44, speed: 4.8, baseSpeed: 4.8, dir: 1, halfW: 0.72, halfD: 1.1 });
 
   const bike = buildMotorbike(0xb91c1c);
+  bike.add(makeContactShadow(0.95, 2.1));
   bike.position.set(4.95, 0.16, -9.2);
   bike.rotation.y = 0.28;
   worldGroup.add(bike);
@@ -1415,6 +1549,7 @@ export function buildEgyptianWorld(
     sunLight.shadow.camera.bottom = -28;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.radius = 3.0;
   }
   worldGroup.add(sunLight);
 
@@ -1529,10 +1664,12 @@ export function buildEgyptianWorld(
         scene.fog.density = weather === 'dusty' ? 0.022 : weather === 'rainy' ? 0.017 : 0.008;
       }
 
-      // Wet rain road surface reflection upgrade!
-      const isWet = weather === 'rainy';
-      asphaltMat.roughness = THREE.MathUtils.damp(asphaltMat.roughness, isWet ? 0.26 : 0.94, 1.5, dt);
-      asphaltMat.metalness = THREE.MathUtils.damp(asphaltMat.metalness, isWet ? 0.22 : 0.04, 1.5, dt);
+      // Wet rain road surface reflection upgrade (honors reflectionsEnabled override)
+      const isWet = weather === 'rainy' && reflectionsEnabled;
+      const targetRough = isWet ? 0.22 : reflectionsEnabled ? 0.88 : 0.96;
+      const targetMetal = isWet ? 0.28 : reflectionsEnabled ? 0.05 : 0.02;
+      asphaltMat.roughness = THREE.MathUtils.damp(asphaltMat.roughness, targetRough, 1.5, dt);
+      asphaltMat.metalness = THREE.MathUtils.damp(asphaltMat.metalness, targetMetal, 1.5, dt);
 
       const sunAngle = ((t - 6) / 12) * Math.PI;
       sunLight.position.set(Math.cos(sunAngle) * 32, Math.max(4, Math.sin(sunAngle) * 36), 14);
@@ -1543,6 +1680,8 @@ export function buildEgyptianWorld(
       sunLight.intensity = 2.0 * dayFactor;
       sunLight.color.setHex(isNight ? 0x6b8fd4 : isSunset ? 0xffa65c : 0xfff0cc);
       hemiLight.intensity = isNight ? 0.36 : 0.82;
+      hemiLight.color.setHex(isNight ? 0x2c446e : isSunset ? 0xf2b58e : weather === 'rainy' ? 0x9aa8b8 : 0xc4ddff);
+      hemiLight.groundColor.setHex(isNight ? 0x1c1e24 : isSunset ? 0x5c3e2e : 0x7a5c3d);
 
       streetLamps.forEach((pl) => {
         pl.intensity = isNight || weather === 'rainy' ? 3.5 : 0;
@@ -1622,6 +1761,14 @@ export function buildEgyptianWorld(
           v.speed = 0;
         }
       });
+    },
+    setGraphicsOverrides: (opts) => {
+      if (opts.cloudQuality) {
+        skyUniforms.uCloudDetail.value = opts.cloudQuality === 'high' ? 1.0 : 0.0;
+      }
+      if (typeof opts.reflectionsEnabled === 'boolean') {
+        reflectionsEnabled = opts.reflectionsEnabled;
+      }
     },
   };
 }

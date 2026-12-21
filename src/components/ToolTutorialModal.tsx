@@ -24,7 +24,7 @@ export function ToolTutorialModal({
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-55 flex items-center justify-center p-3 bg-black/78">
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/65 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/65 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-white/10">
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-5 h-5 text-[#fbbf24]" />

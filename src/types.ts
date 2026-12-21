@@ -71,6 +71,31 @@ export interface OwnedVehicle {
   parkedPos: { x: number; z: number; yaw: number };
 }
 
+export type VehicleCameraMode = 'chase' | 'close' | 'interior';
+export type TurnSignalState = 'off' | 'left' | 'right';
+export type DriveTransitionState = 'none' | 'entering' | 'exiting';
+
+export interface DriveTelemetry {
+  vehicleId: string;
+  vehicleType: VehicleType;
+  vehicleNameAr: string;
+  vehicleNameEn: string;
+  speedKmh: number;
+  gear: 'P' | 'R' | 'N' | '1' | '2' | '3' | '4';
+  engineOn: boolean;
+  fuel: number;
+  headlightsOn: boolean;
+  turnSignal: TurnSignalState;
+  blinkerLit: boolean;
+  braking: boolean;
+  reverseMode: boolean;
+  cameraMode: VehicleCameraMode;
+  engineCond: number;
+  tireCond: number;
+  bodyCond: number;
+  transitionState: DriveTransitionState;
+}
+
 export type HairStyleId = 'short' | 'buzz' | 'curly' | 'fade' | 'taqiya' | 'cap' | 'bald_sides';
 export type BeardStyleId = 'none' | 'stubble' | 'full' | 'mustache';
 
@@ -130,6 +155,13 @@ export interface GameSettings {
   controlScheme: ControlScheme;
   muted: boolean;
   sandboxUnlimitedMoney?: boolean;
+  // Individual graphics quality overrides
+  shadowsEnabled?: boolean;
+  reflectionsEnabled?: boolean;
+  cloudQuality?: 'low' | 'high';
+  drawDistance?: number;
+  exposure?: number;
+  uiScale?: number;
 }
 
 export interface GameTime {
@@ -305,6 +337,8 @@ export interface GameState {
   activeVehicleId: string | null; // currently driven owned vehicle ID
   waypoint: WaypointState | null;
   completedTutorials: ToolTutorialId[];
+  firstRepairTutorialCompleted: boolean;
+  seenRepairTools?: RepairTool[];
   lastExpiryWarningAt: number;
 }
 

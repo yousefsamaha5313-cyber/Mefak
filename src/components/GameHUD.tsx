@@ -188,7 +188,7 @@ export function GameHUD({
   const healthColor = needs.health < 35 ? '#ef4444' : '#a3e635';
 
   return (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-3.5">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between safe-pad hud-scale-zone">
       {/* TOP PERIMETER STRIP */}
       <div className="flex items-start justify-between gap-2">
         {/* Top Start: Money, Time/Weather, Location & Objective */}
@@ -309,159 +309,147 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* PERMANENT SIDE "قهوة" BUTTON (requested explicitly!) */}
-      <div className={`absolute top-1/2 -translate-y-1/2 ${isRtl ? 'left-2.5 sm:left-3.5' : 'right-2.5 sm:right-3.5'} pointer-events-auto`}>
-        <button
-          type="button"
-          onClick={onOpenCoffee}
-          className="flex flex-col items-center justify-center gap-1 w-14 h-16 rounded-2xl bg-[#542214]/95 hover:bg-[#6d2d1a] border-2 border-[#f5a623]/80 text-[#fef3c7] shadow-xl transition-transform active:scale-95 cursor-pointer"
-        >
-          <Coffee className="w-5 h-5 text-[#fbbf24]" />
-          <span className="text-xs font-extrabold leading-none">{t(lang, 'coffeeBtn')}</span>
-        </button>
-      </div>
-
-      {/* BOTTOM PERIMETER CONTROLS */}
-      <div className="flex items-end justify-between gap-2">
-        {/* Left: Touch Virtual Joystick OR Quick Travel Strip */}
-        <div className="pointer-events-auto flex items-end gap-2.5">
-          {showTouchJoystick && (
-            <div
-              ref={joyRef}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                activePointer.current = e.pointerId;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                updateJoy(e.clientX, e.clientY);
-              }}
-              onPointerMove={(e) => {
-                if (activePointer.current === e.pointerId) {
-                  e.stopPropagation();
-                  updateJoy(e.clientX, e.clientY);
-                }
-              }}
-              onPointerUp={resetJoy}
-              onPointerCancel={resetJoy}
-              className="relative w-24 h-24 rounded-full bg-[#0a1628]/72 border-2 border-[#f5a623]/40 flex items-center justify-center touch-none shrink-0"
-            >
+      {/* BOTTOM PERIMETER CONTROLS — physical LTR so Movement is ALWAYS left & Actions ALWAYS right */}
+      {!isDriving && (
+        <div dir="ltr" className="flex items-end justify-between gap-2">
+          {/* Left: Touch Virtual Joystick OR Quick Travel Strip */}
+          <div className="pointer-events-auto flex items-end gap-2">
+            {showTouchJoystick && (
               <div
-                ref={knobRef}
-                className="w-10 h-10 rounded-full bg-[#f5a623]/90 border border-[#fef3c7] shadow-lg pointer-events-none"
-              />
-            </div>
-          )}
-
-          {/* Compact Location Shortcuts */}
-          <div className="hidden md:flex items-center gap-1.5 bg-[#0a1628]/88 border border-white/12 rounded-xl p-1">
-            <button
-              type="button"
-              onClick={() => onQuickTravel('home')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                zone === 'home' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
-              }`}
-            >
-              <Home className="w-3.5 h-3.5" />
-              <span>{t(lang, 'goHome')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickTravel('workshop')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                zone === 'workshop' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>{t(lang, 'goWorkshop')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickTravel('street')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                zone === 'street' || zone === 'ahwa' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
-              }`}
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span>{t(lang, 'goStreet')}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Center-Bottom Context Interact Prompt OR Driving Speedometer */}
-        <div className="pointer-events-auto flex flex-col items-center gap-2">
-          {isDriving && (
-            <div className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#0a1628]/94 border-2 border-[#22d3ee]/70 shadow-2xl">
-              <Car className="w-4 h-4 text-[#22d3ee]" />
-              <div className="flex flex-col leading-tight">
-                {activeVehicleName && <span className="text-[10px] text-[#94a3b8] font-bold truncate max-w-[120px]">{activeVehicleName}</span>}
-                <span className="font-num text-lg font-extrabold text-white">
-                  {Math.round(Math.abs(drivingSpeedKmh))} <span className="text-[10px] text-[#fbbf24]">km/h</span>
-                </span>
+                ref={joyRef}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  activePointer.current = e.pointerId;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  updateJoy(e.clientX, e.clientY);
+                }}
+                onPointerMove={(e) => {
+                  if (activePointer.current === e.pointerId) {
+                    e.stopPropagation();
+                    updateJoy(e.clientX, e.clientY);
+                  }
+                }}
+                onPointerUp={resetJoy}
+                onPointerCancel={resetJoy}
+                className="relative w-24 h-24 rounded-full bg-[#0a1628]/72 border-2 border-[#f5a623]/40 flex items-center justify-center touch-none shrink-0"
+              >
+                <div
+                  ref={knobRef}
+                  className="w-10 h-10 rounded-full bg-[#f5a623]/90 border border-[#fef3c7] shadow-lg pointer-events-none"
+                />
               </div>
-              {onExitVehicle && (
+            )}
+
+            {/* Compact Location Shortcuts */}
+            <div className="hidden md:flex items-center gap-1.5 bg-[#0a1628]/88 border border-white/12 rounded-xl p-1">
+              <button
+                type="button"
+                onClick={() => onQuickTravel('home')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  zone === 'home' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+                }`}
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>{t(lang, 'goHome')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickTravel('workshop')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  zone === 'workshop' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>{t(lang, 'goWorkshop')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickTravel('street')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  zone === 'street' || zone === 'ahwa' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>{t(lang, 'goStreet')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Center-Bottom Context Interact Prompt */}
+          <div className="pointer-events-auto flex flex-col items-center gap-2">
+            {interactPrompt && (
+              <button
+                type="button"
+                onClick={onInteract}
+                className="min-h-[48px] flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] font-extrabold text-sm shadow-2xl border-2 border-[#fef3c7]/80 cursor-pointer active:scale-95 transition-transform"
+              >
+                <Hand className="w-4 h-4" />
+                <span>{isRtl ? interactPrompt.labelAr : interactPrompt.labelEn}</span>
+                <span className="hidden sm:inline font-num text-[11px] opacity-75">[E]</span>
+              </button>
+            )}
+          </div>
+
+          {/* Right: Coffee Quick Button + Camera + Quick Action Dock (Map, Store, Inventory, Phone) */}
+          <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenCoffee}
+                className="min-h-[42px] px-3 rounded-xl bg-[#542214]/95 hover:bg-[#6d2d1a] border-2 border-[#f5a623]/80 text-[#fef3c7] flex items-center gap-1.5 text-xs font-extrabold shadow-lg active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <Coffee className="w-4 h-4 text-[#fbbf24]" />
+                <span>{t(lang, 'coffeeBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleCamera}
+                title={cameraView === 'first' ? t(lang, 'cameraThird') : t(lang, 'cameraFirst')}
+                className="min-h-[42px] min-w-[42px] px-2.5 rounded-xl bg-[#0a1628]/92 border border-[#f5a623]/45 text-[#fef3c7] flex items-center justify-center gap-1 text-xs font-bold cursor-pointer active:scale-95"
+              >
+                <Camera className="w-4 h-4 text-[#fbbf24]" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5 bg-[#0a1628]/92 border border-[#f5a623]/30 rounded-2xl p-1">
+              {onOpenMap && (
                 <button
                   type="button"
-                  onClick={onExitVehicle}
-                  className="px-3 py-1.5 rounded-xl bg-[#ef4444] hover:bg-[#f87171] text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                  onClick={onOpenMap}
+                  title={isRtl ? 'الخريطة والتاكسي' : 'Map & Taxi'}
+                  className="min-h-[42px] px-2.5 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{isRtl ? 'انزل' : 'Exit'}</span>
+                  <MapIcon className="w-4 h-4 text-[#facc15]" />
+                  <span className="hidden lg:inline">{isRtl ? 'الخريطة' : 'Map'}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenStore}
+                className="min-h-[42px] px-2.5 sm:px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <ShoppingBag className="w-4 h-4 text-[#fbbf24]" />
+                <span className="hidden md:inline">{t(lang, 'store')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenInventory}
+                className="min-h-[42px] px-2.5 sm:px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <Backpack className="w-4 h-4 text-[#38bdf8]" />
+                <span className="hidden md:inline">{t(lang, 'inventory')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenPhone}
+                className="min-h-[42px] px-2.5 sm:px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <Smartphone className="w-4 h-4 text-[#4ade80]" />
+                <span className="hidden md:inline">{t(lang, 'phone')}</span>
+              </button>
             </div>
-          )}
-
-          {!isDriving && interactPrompt && (
-            <button
-              type="button"
-              onClick={onInteract}
-              className="min-h-[48px] flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] font-extrabold text-sm shadow-2xl border-2 border-[#fef3c7]/80 cursor-pointer active:scale-95 transition-transform"
-            >
-              <Hand className="w-4 h-4" />
-              <span>{isRtl ? interactPrompt.labelAr : interactPrompt.labelEn}</span>
-              <span className="hidden sm:inline font-num text-[11px] opacity-75">[E]</span>
-            </button>
-          )}
+          </div>
         </div>
-
-        {/* Right: Quick Action Dock (Map, Store, Inventory, Phone) */}
-        <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0a1628]/90 border border-[#f5a623]/30 rounded-2xl p-1.5">
-          {onOpenMap && (
-            <button
-              type="button"
-              onClick={onOpenMap}
-              title={isRtl ? 'الخريطة والتاكسي' : 'Map & Taxi'}
-              className="min-h-[44px] px-2.5 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-            >
-              <MapIcon className="w-4 h-4 text-[#facc15]" />
-              <span className="hidden lg:inline">{isRtl ? 'الخريطة' : 'Map'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenStore}
-            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            <ShoppingBag className="w-4 h-4 text-[#fbbf24]" />
-            <span className="hidden sm:inline">{t(lang, 'store')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenInventory}
-            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            <Backpack className="w-4 h-4 text-[#38bdf8]" />
-            <span className="hidden sm:inline">{t(lang, 'inventory')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenPhone}
-            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            <Smartphone className="w-4 h-4 text-[#4ade80]" />
-            <span className="hidden sm:inline">{t(lang, 'phone')}</span>
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Tiny weather caption on mobile top-right if needed */}
       <span className="sr-only">{getWeatherLabel(lang, weather)}</span>

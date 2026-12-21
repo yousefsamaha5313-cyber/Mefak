@@ -3,7 +3,7 @@ import { ProceduralTextures } from '../textures';
 
 export type HumanOutfit = 'galabeya' | 'casual' | 'mechanic' | 'waiter' | 'vendor';
 export type HumanHeadwear = 'hair' | 'taqiya' | 'cap' | 'bald_sides';
-export type HumanPose = 'walk' | 'sit' | 'stand' | 'talk';
+export type HumanPose = 'walk' | 'sit' | 'stand' | 'talk' | 'drive_car' | 'ride_moto' | 'ride_bike';
 
 import { PlayerAppearance } from '../../types';
 
@@ -108,7 +108,11 @@ export function createHumanModel(
     const toe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), shoeMat);
     toe.scale.set(0.95, 0.65, 1.25);
     toe.position.set(0, 0.008, 0.085);
-    shoeGroup.add(sole, upper, toe);
+    const laces = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.01, 0.075), soleMat);
+    laces.position.set(0, 0.05, 0.03);
+    const collarCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.054, 0.036, 10), opts.outfit === 'galabeya' ? topMat : bottomMat);
+    collarCuff.position.set(0, 0.055, -0.02);
+    shoeGroup.add(sole, upper, toe, laces, collarCuff);
     knee.add(shoeGroup);
 
     hip.add(knee);
@@ -262,40 +266,52 @@ export function createHumanModel(
       buzz.position.set(0, 0.172, -0.006);
       hairContainer.add(buzz);
     } else if (style === 'fade') {
-      const top = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.065, 0.19), hairMat);
-      top.position.set(0, 0.255, 0.005);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.06), hairMat);
-      back.position.set(0, 0.165, -0.088);
-      hairContainer.add(top, back);
+      const crownTop = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.44), hairMat);
+      crownTop.scale.set(0.92, 0.85, 1.12);
+      crownTop.position.set(0, 0.195, -0.002);
+      const frontQuiff = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.068, 0.12, 10), hairMat);
+      frontQuiff.rotation.z = Math.PI / 2;
+      frontQuiff.position.set(0, 0.258, 0.055);
+      const napeFade = new THREE.Mesh(new THREE.SphereGeometry(0.094, 14, 8, Math.PI * 0.6, Math.PI * 0.8, Math.PI * 0.35, Math.PI * 0.45), hairMat);
+      napeFade.scale.set(0.94, 0.9, 1.02);
+      napeFade.position.set(0, 0.165, -0.02);
+      hairContainer.add(crownTop, frontQuiff, napeFade);
     } else if (style === 'curly') {
-      for (let i = 0; i < 11; i++) {
-        const a = (i / 11) * Math.PI * 2;
-        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.044, 0), hairMat);
-        puff.position.set(Math.cos(a) * 0.072, 0.235 + (i % 2) * 0.02, Math.sin(a) * 0.072 - 0.005);
+      for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), hairMat);
+        puff.scale.set(1.0, 0.88, 1.05);
+        puff.position.set(Math.cos(a) * 0.072, 0.232 + (i % 2) * 0.022, Math.sin(a) * 0.074 - 0.008);
         hairContainer.add(puff);
       }
-      const centerPuff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.065, 0), hairMat);
-      centerPuff.position.set(0, 0.268, 0.0);
+      const centerPuff = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairMat);
+      centerPuff.scale.set(1.0, 0.85, 1.05);
+      centerPuff.position.set(0, 0.265, 0.0);
       hairContainer.add(centerPuff);
     } else if (style === 'bald_sides') {
       [-0.088, 0.088].forEach((sx) => {
-        const sideH = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.08, 0.11), hairMat);
-        sideH.position.set(sx, 0.165, -0.025);
+        const sideH = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.082, 8), hairMat);
+        sideH.scale.set(0.7, 1, 1.9);
+        sideH.position.set(sx, 0.168, -0.022);
         hairContainer.add(sideH);
       });
-      const backH = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.06), hairMat);
-      backH.position.set(0, 0.15, -0.085);
+      const backH = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 8, Math.PI * 0.65, Math.PI * 0.7, Math.PI * 0.35, Math.PI * 0.42), hairMat);
+      backH.position.set(0, 0.158, -0.018);
       hairContainer.add(backH);
     } else {
-      // 'hair' / 'short'
+      // 'hair' / 'short' (sculpted rounded hair cap + contoured nape)
       const crown = new THREE.Mesh(
-        new THREE.SphereGeometry(0.112, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        new THREE.SphereGeometry(0.112, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
         hairMat
       );
       crown.scale.set(0.98, 0.96, 1.13);
       crown.position.set(0, 0.168, -0.012);
-      const backHair = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.12, 0.08), hairMat);
-      backHair.position.set(0, 0.145, -0.082);
+      const backHair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.102, 14, 10, Math.PI * 0.55, Math.PI * 0.9, Math.PI * 0.28, Math.PI * 0.48),
+        hairMat
+      );
+      backHair.scale.set(0.97, 1.0, 1.08);
+      backHair.position.set(0, 0.152, -0.018);
       hairContainer.add(crown, backHair);
     }
   };
@@ -304,25 +320,38 @@ export function createHumanModel(
     beardContainer.clear();
     if (style === 'none') return;
     if (style === 'mustache') {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.018, 0.024), hairMat);
-      m.position.set(0, 0.095, 0.112);
-      beardContainer.add(m);
+      [-0.022, 0.022].forEach((mx) => {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.008, 0.044, 8), hairMat);
+        m.rotation.z = mx < 0 ? Math.PI * 0.44 : -Math.PI * 0.44;
+        m.position.set(mx, 0.095, 0.111);
+        beardContainer.add(m);
+      });
     } else if (style === 'stubble') {
       const jaw = new THREE.Mesh(
         new THREE.SphereGeometry(0.098, 12, 8, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.55, Math.PI * 0.35),
-        new THREE.MeshStandardMaterial({ color: hairMat.color.getHex(), roughness: 0.9, transparent: true, opacity: 0.55 })
+        new THREE.MeshStandardMaterial({ color: hairMat.color.getHex(), roughness: 0.9, transparent: true, opacity: 0.52 })
       );
       jaw.position.set(0, 0.105, 0.016);
       beardContainer.add(jaw);
     } else if (style === 'full') {
-      const beard = new THREE.Mesh(
-        new THREE.BoxGeometry(0.125, 0.092, 0.075),
-        hairMat
-      );
-      beard.position.set(0, 0.056, 0.078);
-      const must = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.02, 0.028), hairMat);
-      must.position.set(0, 0.098, 0.112);
-      beardContainer.add(beard, must);
+      const chin = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), hairMat);
+      chin.scale.set(1.05, 0.85, 0.92);
+      chin.position.set(0, 0.048, 0.056);
+      const jawL = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.088, 8), hairMat);
+      jawL.rotation.z = -0.35;
+      jawL.rotation.x = 0.25;
+      jawL.position.set(-0.056, 0.072, 0.045);
+      const jawR = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.088, 8), hairMat);
+      jawR.rotation.z = 0.35;
+      jawR.rotation.x = 0.25;
+      jawR.position.set(0.056, 0.072, 0.045);
+      [-0.022, 0.022].forEach((mx) => {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.008, 0.046, 8), hairMat);
+        m.rotation.z = mx < 0 ? Math.PI * 0.44 : -Math.PI * 0.44;
+        m.position.set(mx, 0.097, 0.11);
+        beardContainer.add(m);
+      });
+      beardContainer.add(chin, jawL, jawR);
     }
   };
 
@@ -338,11 +367,22 @@ export function createHumanModel(
 
     const elbow = new THREE.Group();
     elbow.position.set(0, -0.28, 0);
-    const forearm = makeLimb(0.048, 0.038, 0.25, skinMat);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), skinMat);
-    hand.scale.set(0.85, 1.15, 0.65);
-    hand.position.set(0, -0.275, 0.008);
-    elbow.add(forearm, hand);
+    const forearm = makeLimb(0.048, 0.036, 0.24, skinMat);
+    // Articulated multi-part hand: palm + 4 finger block + thumb
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.255, 0.008);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.068, 0.026), skinMat);
+    const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.009, 0.044, 6), skinMat);
+    thumb.position.set(-side * 0.034, 0.002, 0.012);
+    thumb.rotation.z = side * 0.55;
+    handGroup.add(palm, thumb);
+    for (let f = 0; f < 4; f++) {
+      const fx = -0.021 + f * 0.014;
+      const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0058, 0.038 + (f === 1 || f === 2 ? 0.006 : 0), 5), skinMat);
+      finger.position.set(fx, -0.048, 0.004);
+      handGroup.add(finger);
+    }
+    elbow.add(forearm, handGroup);
 
     shoulder.add(elbow);
     torso.add(shoulder);
@@ -408,6 +448,65 @@ export function createHumanModel(
       rightArm.shoulder.rotation.x = -0.72 + Math.cos(elapsed * 3.5 + phase) * 0.28;
       rightArm.shoulder.rotation.z = 0.24;
       rightArm.elbow.rotation.x = -0.95 + Math.sin(elapsed * 3.8 + phase) * 0.24;
+    } else if (pose === 'drive_car') {
+      // Seated in driver's seat, hands gripping steering wheel (phase = steer input -1..1)
+      bodyRoot.position.y = -0.36;
+      bodyRoot.rotation.x = -0.05;
+      torso.rotation.y = 0;
+      torso.scale.y = 1;
+      headPivot.rotation.y = -phase * 0.18;
+      headPivot.rotation.x = 0.02;
+      leftLeg.hip.rotation.x = -1.32;
+      leftLeg.knee.rotation.x = 1.25;
+      rightLeg.hip.rotation.x = -1.25;
+      rightLeg.knee.rotation.x = 1.15;
+      leftArm.shoulder.rotation.x = -1.15 + phase * 0.18;
+      leftArm.shoulder.rotation.z = -0.18;
+      leftArm.elbow.rotation.x = -0.58;
+      rightArm.shoulder.rotation.x = -1.15 - phase * 0.18;
+      rightArm.shoulder.rotation.z = 0.18;
+      rightArm.elbow.rotation.x = -0.58;
+    } else if (pose === 'ride_moto') {
+      // Straddling motorcycle, hands on handlebars, slight forward crouch
+      bodyRoot.position.y = -0.18;
+      bodyRoot.rotation.x = 0.18;
+      torso.rotation.y = 0;
+      torso.scale.y = 1;
+      headPivot.rotation.y = -phase * 0.16;
+      headPivot.rotation.x = -0.12;
+      leftLeg.hip.rotation.x = -0.82;
+      leftLeg.hip.rotation.z = -0.22;
+      leftLeg.knee.rotation.x = 1.05;
+      rightLeg.hip.rotation.x = -0.82;
+      rightLeg.hip.rotation.z = 0.22;
+      rightLeg.knee.rotation.x = 1.05;
+      leftArm.shoulder.rotation.x = -1.12;
+      leftArm.shoulder.rotation.z = -0.24;
+      leftArm.elbow.rotation.x = -0.35;
+      rightArm.shoulder.rotation.x = -1.12;
+      rightArm.shoulder.rotation.z = 0.24;
+      rightArm.elbow.rotation.x = -0.35;
+    } else if (pose === 'ride_bike') {
+      // Cycling pose with rhythmic leg pedaling (elapsed = pedal phase, phase = steer)
+      const p = Math.sin(elapsed);
+      bodyRoot.position.y = -0.12;
+      bodyRoot.rotation.x = 0.24;
+      torso.rotation.y = p * 0.04;
+      torso.scale.y = 1;
+      headPivot.rotation.y = -phase * 0.16;
+      headPivot.rotation.x = -0.18;
+      leftLeg.hip.rotation.x = -0.78 + p * 0.36;
+      leftLeg.hip.rotation.z = -0.14;
+      leftLeg.knee.rotation.x = 0.9 + Math.max(0, -p) * 0.45;
+      rightLeg.hip.rotation.x = -0.78 - p * 0.36;
+      rightLeg.hip.rotation.z = 0.14;
+      rightLeg.knee.rotation.x = 0.9 + Math.max(0, p) * 0.45;
+      leftArm.shoulder.rotation.x = -1.18;
+      leftArm.shoulder.rotation.z = -0.2;
+      leftArm.elbow.rotation.x = -0.28;
+      rightArm.shoulder.rotation.x = -1.18;
+      rightArm.shoulder.rotation.z = 0.2;
+      rightArm.elbow.rotation.x = -0.28;
     } else {
       bodyRoot.position.y = 0;
       bodyRoot.rotation.x = 0;
@@ -416,8 +515,10 @@ export function createHumanModel(
       headPivot.rotation.y = Math.sin(elapsed * 0.8 + phase) * 0.16;
       headPivot.rotation.x = 0;
       leftLeg.hip.rotation.x = 0;
+      leftLeg.hip.rotation.z = 0;
       leftLeg.knee.rotation.x = 0;
       rightLeg.hip.rotation.x = 0;
+      rightLeg.hip.rotation.z = 0;
       rightLeg.knee.rotation.x = 0;
       leftArm.shoulder.rotation.x = 0.04;
       leftArm.shoulder.rotation.z = -0.06;
