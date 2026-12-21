@@ -1,0 +1,331 @@
+import { useRef } from 'react';
+import {
+  Coffee,
+  Smartphone,
+  Backpack,
+  ShoppingBag,
+  Pause,
+  Camera,
+  Hand,
+  Home,
+  Wrench,
+  MapPin,
+  Volume2,
+  VolumeX,
+  Sun,
+  Cloud,
+  CloudRain,
+  Wind,
+} from 'lucide-react';
+import {
+  CameraView,
+  GameMode,
+  GameTime,
+  InteractionPrompt,
+  Language,
+  PlayerNeeds,
+  PlayerZone,
+  WeatherType,
+} from '../types';
+import { getWeatherLabel, t } from '../data/i18n';
+
+interface GameHUDProps {
+  lang: Language;
+  mode: GameMode;
+  money: number;
+  zone: PlayerZone;
+  needs: PlayerNeeds;
+  time: GameTime;
+  weather: WeatherType;
+  temperature: number;
+  objectiveText: string;
+  cameraView: CameraView;
+  muted: boolean;
+  interactPrompt: InteractionPrompt | null;
+  showTouchJoystick: boolean;
+  onJoystickMove: (x: number, y: number) => void;
+  onInteract: () => void;
+  onOpenCoffee: () => void;
+  onOpenPhone: () => void;
+  onOpenInventory: () => void;
+  onOpenStore: () => void;
+  onOpenPause: () => void;
+  onToggleCamera: () => void;
+  onToggleMute: () => void;
+  onQuickTravel: (zone: PlayerZone) => void;
+}
+
+export function GameHUD({
+  lang,
+  mode,
+  money,
+  zone,
+  needs,
+  time,
+  weather,
+  temperature,
+  objectiveText,
+  cameraView,
+  muted,
+  interactPrompt,
+  showTouchJoystick,
+  onJoystickMove,
+  onInteract,
+  onOpenCoffee,
+  onOpenPhone,
+  onOpenInventory,
+  onOpenStore,
+  onOpenPause,
+  onToggleCamera,
+  onToggleMute,
+  onQuickTravel,
+}: GameHUDProps) {
+  const isRtl = lang === 'ar-eg';
+  const joyRef = useRef<HTMLDivElement | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const activePointer = useRef<number | null>(null);
+
+  const pad2 = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  const zoneLabel =
+    zone === 'home'
+      ? t(lang, 'goHome')
+      : zone === 'workshop'
+      ? t(lang, 'goWorkshop')
+      : zone === 'ahwa'
+      ? t(lang, 'goAhwa')
+      : t(lang, 'goStreet');
+
+  const WeatherIcon =
+    weather === 'rainy' ? CloudRain : weather === 'cloudy' ? Cloud : weather === 'dusty' ? Wind : Sun;
+
+  const updateJoy = (clientX: number, clientY: number) => {
+    const el = joyRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+    onJoystickMove(dx / maxR, -dy / maxR);
+  };
+
+  const resetJoy = () => {
+    activePointer.current = null;
+    if (knobRef.current) {
+      knobRef.current.style.transform = 'translate(0px, 0px)';
+    }
+    onJoystickMove(0, 0);
+  };
+
+  const needBar = (label: string, val: number, color: string) => (
+    <div className="flex items-center gap-1.5 min-w-[78px]">
+      <span className="text-[10px] font-bold text-[#dce6f2] w-10 truncate">{label}</span>
+      <div className="flex-1 h-1.5 bg-white/15 rounded-full overflow-hidden">
+        <div
+          className="h-full transition-transform duration-150 origin-left"
+          style={{ width: `${Math.max(0, Math.min(100, val))}%`, backgroundColor: color }}
+        />
+      </div>
+    </div>
+  );
+
+  return (
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-3.5">
+      {/* TOP PERIMETER STRIP */}
+      <div className="flex items-start justify-between gap-2">
+        {/* Top Start: Money, Time/Weather, Location & Objective */}
+        <div className="pointer-events-auto flex flex-col gap-1.5 max-w-[290px]">
+          <div className="flex flex-wrap items-center gap-2 bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-3 py-1.5">
+            <span className="font-num text-sm font-bold text-[#fbbf24]">
+              {mode === 'sandbox' ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
+            </span>
+            <span className="text-white/30">·</span>
+            <span className="font-num text-xs text-[#e2e8f0]">
+              {pad2(time.hour)}:{pad2(time.minute)}
+            </span>
+            <span className="text-white/30">·</span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-[#cbd5e1]">
+              <WeatherIcon className="w-3.5 h-3.5 text-[#f5a623]" />
+              <span className="font-num">{temperature}°</span>
+            </span>
+          </div>
+
+          <div className="bg-[#0a1628]/86 border border-white/12 rounded-lg px-2.5 py-1 text-[11px] text-[#e2e8f0] leading-snug">
+            <span className="text-[#fbbf24] font-bold">{zoneLabel}</span>
+            <span className="mx-1.5 text-white/30">·</span>
+            <span>{objectiveText}</span>
+          </div>
+        </div>
+
+        {/* Top End: Needs Compact Bars + Quick Utility Buttons */}
+        <div className="flex items-start gap-2 pointer-events-auto">
+          <div className="hidden sm:flex flex-col gap-1 bg-[#0a1628]/90 border border-white/12 rounded-xl px-3 py-1.5">
+            {needBar(t(lang, 'needsHunger'), needs.hunger, needs.hunger < 25 ? '#ef4444' : '#f59e0b')}
+            {needBar(t(lang, 'needsThirst'), needs.thirst, needs.thirst < 25 ? '#ef4444' : '#38bdf8')}
+            {needBar(t(lang, 'needsEnergy'), needs.energy, needs.energy < 25 ? '#ef4444' : '#4ade80')}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              title={cameraView === 'first' ? t(lang, 'cameraThird') : t(lang, 'cameraFirst')}
+              className="w-10 h-10 rounded-xl bg-[#0a1628]/90 border border-white/15 flex items-center justify-center text-[#f5efe2] hover:border-[#f5a623]/60 cursor-pointer"
+            >
+              <Camera className="w-4 h-4 text-[#fbbf24]" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              title={muted ? t(lang, 'unmute') : t(lang, 'mute')}
+              className="w-10 h-10 rounded-xl bg-[#0a1628]/90 border border-white/15 flex items-center justify-center text-[#f5efe2] hover:border-[#f5a623]/60 cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4 text-[#ef4444]" /> : <Volume2 className="w-4 h-4 text-[#4ade80]" />}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPause}
+              title={t(lang, 'pause')}
+              className="w-10 h-10 rounded-xl bg-[#0a1628]/90 border border-white/15 flex items-center justify-center text-[#f5efe2] hover:border-[#f5a623]/60 cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* PERMANENT SIDE "قهوة" BUTTON (requested explicitly!) */}
+      <div className={`absolute top-1/2 -translate-y-1/2 ${isRtl ? 'left-2.5 sm:left-3.5' : 'right-2.5 sm:right-3.5'} pointer-events-auto`}>
+        <button
+          type="button"
+          onClick={onOpenCoffee}
+          className="flex flex-col items-center justify-center gap-1 w-14 h-16 rounded-2xl bg-[#542214]/95 hover:bg-[#6d2d1a] border-2 border-[#f5a623]/80 text-[#fef3c7] shadow-xl transition-transform active:scale-95 cursor-pointer"
+        >
+          <Coffee className="w-5 h-5 text-[#fbbf24]" />
+          <span className="text-xs font-extrabold leading-none">{t(lang, 'coffeeBtn')}</span>
+        </button>
+      </div>
+
+      {/* BOTTOM PERIMETER CONTROLS */}
+      <div className="flex items-end justify-between gap-2">
+        {/* Left: Touch Virtual Joystick OR Quick Travel Strip */}
+        <div className="pointer-events-auto flex items-end gap-2.5">
+          {showTouchJoystick && (
+            <div
+              ref={joyRef}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                activePointer.current = e.pointerId;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateJoy(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (activePointer.current === e.pointerId) {
+                  e.stopPropagation();
+                  updateJoy(e.clientX, e.clientY);
+                }
+              }}
+              onPointerUp={resetJoy}
+              onPointerCancel={resetJoy}
+              className="relative w-24 h-24 rounded-full bg-[#0a1628]/72 border-2 border-[#f5a623]/40 flex items-center justify-center touch-none shrink-0"
+            >
+              <div
+                ref={knobRef}
+                className="w-10 h-10 rounded-full bg-[#f5a623]/90 border border-[#fef3c7] shadow-lg pointer-events-none"
+              />
+            </div>
+          )}
+
+          {/* Compact Location Shortcuts */}
+          <div className="hidden md:flex items-center gap-1.5 bg-[#0a1628]/88 border border-white/12 rounded-xl p-1">
+            <button
+              type="button"
+              onClick={() => onQuickTravel('home')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                zone === 'home' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>{t(lang, 'goHome')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickTravel('workshop')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                zone === 'workshop' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>{t(lang, 'goWorkshop')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickTravel('street')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                zone === 'street' || zone === 'ahwa' ? 'bg-[#f5a623] text-[#0b182d]' : 'text-[#dce6f2] hover:bg-white/10'
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span>{t(lang, 'goStreet')}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Center-Bottom Context Interact Prompt */}
+        {interactPrompt && (
+          <div className="pointer-events-auto">
+            <button
+              type="button"
+              onClick={onInteract}
+              className="min-h-[48px] flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] font-extrabold text-sm shadow-2xl border-2 border-[#fef3c7]/80 cursor-pointer active:scale-95 transition-transform"
+            >
+              <Hand className="w-4 h-4" />
+              <span>{isRtl ? interactPrompt.labelAr : interactPrompt.labelEn}</span>
+              <span className="hidden sm:inline font-num text-[11px] opacity-75">[E]</span>
+            </button>
+          </div>
+        )}
+
+        {/* Right: Quick Action Dock (Phone, Inventory, Otlob Da Store) */}
+        <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0a1628]/90 border border-[#f5a623]/30 rounded-2xl p-1.5">
+          <button
+            type="button"
+            onClick={onOpenStore}
+            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            <ShoppingBag className="w-4 h-4 text-[#fbbf24]" />
+            <span className="hidden sm:inline">{t(lang, 'store')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenInventory}
+            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            <Backpack className="w-4 h-4 text-[#38bdf8]" />
+            <span className="hidden sm:inline">{t(lang, 'inventory')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPhone}
+            className="min-h-[44px] px-3 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            <Smartphone className="w-4 h-4 text-[#4ade80]" />
+            <span className="hidden sm:inline">{t(lang, 'phone')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tiny weather caption on mobile top-right if needed */}
+      <span className="sr-only">{getWeatherLabel(lang, weather)}</span>
+    </div>
+  );
+}

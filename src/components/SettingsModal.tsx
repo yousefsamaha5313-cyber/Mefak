@@ -1,0 +1,191 @@
+import { Settings, X, Trash2 } from 'lucide-react';
+import { WALLPAPERS } from '../data/catalog';
+import { t } from '../data/i18n';
+import { CameraView, ControlScheme, GameSettings, GraphicsQuality, Language } from '../types';
+
+interface SettingsModalProps {
+  settings: GameSettings;
+  onChange: (next: GameSettings) => void;
+  onResetSave: () => void;
+  onClose: () => void;
+}
+
+export function SettingsModal({ settings, onChange, onResetSave, onClose }: SettingsModalProps) {
+  const lang = settings.language;
+  const isRtl = lang === 'ar-eg';
+  const upd = (patch: Partial<GameSettings>) => onChange({ ...settings, ...patch });
+
+  const sliderRow = (label: string, val: number, onSet: (v: number) => void, max = 1, step = 0.05) => (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-[#dce6f2] font-semibold">{label}</span>
+        <span className="font-num text-[#fbbf24]">{Math.round(val * 100)}%</span>
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={step}
+        value={val}
+        onChange={(e) => onSet(parseFloat(e.target.value))}
+        className="w-full accent-[#f5a623] cursor-pointer"
+      />
+    </div>
+  );
+
+  return (
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/72">
+      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/45 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-white/10">
+          <div className="flex items-center gap-2.5">
+            <Settings className="w-5 h-5 text-[#fbbf24]" />
+            <h2 className="text-lg font-extrabold text-[#fef3c7]">{t(lang, 'settings')}</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-[#fef3c7] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto mefak-scroll flex flex-col gap-5">
+          {/* Language */}
+          <div>
+            <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'langLabel')}</div>
+            <div className="grid grid-cols-2 gap-2">
+              {(['ar-eg', 'en'] as Language[]).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  onClick={() => upd({ language: l })}
+                  className={`min-h-[42px] rounded-xl text-sm font-bold cursor-pointer border ${
+                    settings.language === l
+                      ? 'bg-[#f5a623] text-[#0a1628] border-[#f5a623]'
+                      : 'bg-[#142742] text-[#dce6f2] border-white/10'
+                  }`}
+                >
+                  {l === 'ar-eg' ? t(lang, 'langAr') : t(lang, 'langEn')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Camera View & Controls */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'camViewLabel')}</div>
+              <div className="grid grid-cols-2 gap-2">
+                {(['first', 'third'] as CameraView[]).map((cv) => (
+                  <button
+                    key={cv}
+                    type="button"
+                    onClick={() => upd({ cameraView: cv })}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold cursor-pointer border ${
+                      settings.cameraView === cv
+                        ? 'bg-[#f5a623] text-[#0a1628] border-[#f5a623]'
+                        : 'bg-[#142742] text-[#dce6f2] border-white/10'
+                    }`}
+                  >
+                    {cv === 'first' ? t(lang, 'cameraFirst') : t(lang, 'cameraThird')}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'controlSchemeLabel')}</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['auto', 'touch', 'keyboard'] as ControlScheme[]).map((cs) => (
+                  <button
+                    key={cs}
+                    type="button"
+                    onClick={() => upd({ controlScheme: cs })}
+                    className={`min-h-[40px] rounded-xl text-[11px] font-bold cursor-pointer border ${
+                      settings.controlScheme === cs
+                        ? 'bg-[#f5a623] text-[#0a1628] border-[#f5a623]'
+                        : 'bg-[#142742] text-[#dce6f2] border-white/10'
+                    }`}
+                  >
+                    {cs === 'auto' ? t(lang, 'controlAuto') : cs === 'touch' ? t(lang, 'controlTouch') : t(lang, 'controlKeyboard')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Graphics Quality */}
+          <div>
+            <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'graphicsLabel')}</div>
+            <div className="grid grid-cols-3 gap-2">
+              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => upd({ graphicsQuality: q })}
+                  className={`min-h-[40px] rounded-xl text-xs font-bold cursor-pointer border ${
+                    settings.graphicsQuality === q
+                      ? 'bg-[#f5a623] text-[#0a1628] border-[#f5a623]'
+                      : 'bg-[#142742] text-[#dce6f2] border-white/10'
+                  }`}
+                >
+                  {t(lang, q)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Wallpaper Picker */}
+          <div>
+            <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'wallpaperLabel')}</div>
+            <div className="grid grid-cols-5 gap-2">
+              {WALLPAPERS.map((wp) => (
+                <button
+                  key={wp.id}
+                  type="button"
+                  onClick={() => upd({ wallpaperId: wp.id })}
+                  title={isRtl ? wp.nameAr : wp.nameEn}
+                  className={`h-14 rounded-xl border-2 cursor-pointer transition-transform ${
+                    settings.wallpaperId === wp.id ? 'border-[#fbbf24] scale-105' : 'border-white/15'
+                  }`}
+                  style={{ background: wp.cssBackground }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Audio & Sensitivity */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {sliderRow(t(lang, 'masterVol'), settings.masterVolume, (v) => upd({ masterVolume: v }))}
+            {sliderRow(t(lang, 'musicVol'), settings.musicVolume, (v) => upd({ musicVolume: v }))}
+            {sliderRow(t(lang, 'ambienceVol'), settings.ambienceVolume, (v) => upd({ ambienceVolume: v }))}
+            {sliderRow(t(lang, 'sfxVol'), settings.sfxVolume, (v) => upd({ sfxVolume: v }))}
+            {sliderRow(t(lang, 'voiceVol'), settings.voiceVolume, (v) => upd({ voiceVolume: v }))}
+            {sliderRow(t(lang, 'sensLabel'), settings.cameraSensitivity / 2, (v) => upd({ cameraSensitivity: Math.max(0.25, v * 2) }))}
+          </div>
+
+          {/* Reset Save */}
+          <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={onResetSave}
+              className="min-h-[40px] px-4 rounded-xl bg-[#7f1d1d]/70 hover:bg-[#991b1b] text-[#fecaca] text-xs font-bold flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{t(lang, 'resetSave')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] px-6 rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] text-xs font-extrabold cursor-pointer"
+            >
+              {t(lang, 'close')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

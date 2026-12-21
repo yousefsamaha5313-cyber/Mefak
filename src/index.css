@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    background-color: #081221;
+    color: #f5efe2;
+  }
+}
+
+.font-num {
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Custom sleek scrollbar for store/inventory modals */
+.mefak-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.mefak-scroll::-webkit-scrollbar-track {
+  background: rgba(8, 18, 33, 0.45);
+}
+.mefak-scroll::-webkit-scrollbar-thumb {
+  background: rgba(245, 166, 35, 0.42);
+  border-radius: 3px;
+}
+.mefak-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 166, 35, 0.7);
+}

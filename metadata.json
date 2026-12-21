@@ -1,0 +1,6 @@
+{
+  "name": "MEFAK — مِفَك",
+  "description": "Realistic 3D Egyptian life simulation and manual electronics repair game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
