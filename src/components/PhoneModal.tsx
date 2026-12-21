@@ -12,6 +12,9 @@ import {
   CloudRain,
   Wind,
   ArrowLeft,
+  Car,
+  CarTaxiFront,
+  BookOpen,
 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { getTimeOfDayLabel, getWeatherLabel, t } from '../data/i18n';
@@ -36,10 +39,14 @@ interface PhoneModalProps {
   jobs: RepairJob[];
   activeJobId: string;
   workshopLevel: number;
+  isUnlimitedMoney: boolean;
   onUpgradeWorkshop: () => void;
   onSelectJob: (jobId: string) => void;
   onOpenStore: () => void;
   onOpenInventory: () => void;
+  onOpenVehicles: () => void;
+  onOpenMapTaxi: () => void;
+  onOpenTutorials: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
 }
@@ -56,10 +63,14 @@ export function PhoneModal({
   jobs,
   activeJobId,
   workshopLevel,
+  isUnlimitedMoney,
   onUpgradeWorkshop,
   onSelectJob,
   onOpenStore,
   onOpenInventory,
+  onOpenVehicles,
+  onOpenMapTaxi,
+  onOpenTutorials,
   onOpenSettings,
   onClose,
 }: PhoneModalProps) {
@@ -99,7 +110,7 @@ export function PhoneModal({
                   <span className="text-xs text-white">{getWeatherLabel(lang, weather)}</span>
                   <span className="text-white/40">·</span>
                   <span className="font-num text-xs font-bold text-[#fbbf24]">
-                    {mode === 'sandbox' ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
+                    {isUnlimitedMoney ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
                   </span>
                 </div>
               </div>
@@ -110,6 +121,9 @@ export function PhoneModal({
                   { label: t(lang, 'appStore'), icon: ShoppingBag, color: '#f5a623', onClick: onOpenStore },
                   { label: t(lang, 'appInventory'), icon: Backpack, color: '#38bdf8', onClick: onOpenInventory },
                   { label: t(lang, 'appJobs'), icon: Wrench, color: '#22c55e', onClick: () => setSubApp('jobs') },
+                  { label: isRtl ? 'عربيتي' : 'My Ride', icon: Car, color: '#22d3ee', onClick: onOpenVehicles },
+                  { label: isRtl ? 'تاكسي' : 'Taxi/Map', icon: CarTaxiFront, color: '#facc15', onClick: onOpenMapTaxi },
+                  { label: isRtl ? 'الشروحات' : 'Guides', icon: BookOpen, color: '#a78bfa', onClick: onOpenTutorials },
                   { label: t(lang, 'appWeather'), icon: CloudSun, color: '#60a5fa', onClick: () => setSubApp('weather') },
                   { label: t(lang, 'appNotifications'), icon: Bell, color: '#f43f5e', onClick: () => setSubApp('notifications') },
                   { label: t(lang, 'appSettings'), icon: Settings, color: '#94a3b8', onClick: onOpenSettings },
@@ -197,7 +211,7 @@ export function PhoneModal({
                       const cost = workshopLevel * 450;
                       const bonusPct = (workshopLevel - 1) * 20;
                       const nextBonusPct = workshopLevel * 20;
-                      const canAfford = mode === 'sandbox' || money >= cost;
+                      const canAfford = isUnlimitedMoney || money >= cost;
                       return (
                         <div className="p-3 rounded-xl bg-[#1a2c47] border border-[#f5a623]/55">
                           <div className="flex items-center justify-between text-xs font-bold">
@@ -227,8 +241,8 @@ export function PhoneModal({
                               }`}
                             >
                               {isRtl
-                                ? `طوّر الورشة (${mode === 'sandbox' ? 'مجاني' : `${cost} ${t(lang, 'egp')}`})`
-                                : `Upgrade (${mode === 'sandbox' ? 'Free' : `${cost} ${t(lang, 'egp')}`})`}
+                                ? `طوّر الورشة (${isUnlimitedMoney ? 'مجاني' : `${cost} ${t(lang, 'egp')}`})`
+                                : `Upgrade (${isUnlimitedMoney ? 'Free' : `${cost} ${t(lang, 'egp')}`})`}
                             </button>
                           )}
                         </div>

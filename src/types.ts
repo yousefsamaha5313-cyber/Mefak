@@ -1,13 +1,92 @@
 export type Language = 'ar-eg' | 'en';
 export type GameMode = 'career' | 'sandbox';
 export type CameraView = 'first' | 'third';
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 export type WeatherType = 'sunny' | 'cloudy' | 'rainy' | 'dusty';
 export type ControlScheme = 'auto' | 'touch' | 'keyboard';
-export type PlayerZone = 'street' | 'home' | 'workshop' | 'ahwa';
-export type RepairTool = 'hand' | 'screwdriver' | 'pliers' | 'multimeter' | 'soldering' | 'part';
+export type PlayerZone =
+  | 'street'
+  | 'home'
+  | 'workshop'
+  | 'ahwa'
+  | 'garage'
+  | 'clothing'
+  | 'barber'
+  | 'restaurant'
+  | 'dealership'
+  | 'parking';
+export type RepairTool =
+  | 'hand'
+  | 'flathead'
+  | 'screwdriver'
+  | 'pliers'
+  | 'tweezers'
+  | 'multimeter'
+  | 'soldering'
+  | 'part';
+export type ToolTutorialId =
+  | 'flathead'
+  | 'phillips'
+  | 'pliers'
+  | 'tweezers'
+  | 'multimeter'
+  | 'soldering'
+  | 'parts_tray';
 export type StoreCategory = 'furniture' | 'workshop' | 'food' | 'household';
 export type InventoryCategory = 'food' | 'drinks' | 'tools' | 'parts' | 'household' | 'furniture';
+export type FoodGroup = 'vegetable' | 'fruit' | 'meat' | 'chicken' | 'dairy' | 'eggs' | 'cooked' | 'bakery' | 'pantry';
+
+export type VehicleType = 'car' | 'motorcycle' | 'bicycle';
+export type WheelStyle = 'standard' | 'sport' | 'classic' | 'offroad';
+
+export interface VehicleCatalogItem {
+  id: string;
+  type: VehicleType;
+  brandAr: string;
+  brandEn: string;
+  modelAr: string;
+  modelEn: string;
+  descAr: string;
+  descEn: string;
+  priceEgp: number;
+  maxSpeedKmh: number;
+  accel: number;
+  handling: number;
+  fuelCapacity: number;
+  defaultPaint: string;
+  accentHex: string;
+}
+
+export interface OwnedVehicle {
+  id: string;
+  catalogId: string;
+  paintHex: string;
+  wheelStyle: WheelStyle;
+  engineCond: number; // 0-100
+  tireCond: number;   // 0-100
+  bodyCond: number;   // 0-100
+  perfLevel: number;  // 1-3
+  fuel: number;       // 0-100
+  inGarage: boolean;
+  parkedPos: { x: number; z: number; yaw: number };
+}
+
+export type HairStyleId = 'short' | 'buzz' | 'curly' | 'fade' | 'taqiya' | 'cap' | 'bald_sides';
+export type BeardStyleId = 'none' | 'stubble' | 'full' | 'mustache';
+
+export interface PlayerAppearance {
+  shirtColor: string;
+  pantsColor: string;
+  jacketColor: string | null;
+  shoesColor: string;
+  outfit: 'casual' | 'galabeya' | 'mechanic';
+  hairStyle: HairStyleId;
+  hairColor: string;
+  beardStyle: BeardStyleId;
+  ownedClothingIds: string[];
+  ownedHairIds: HairStyleId[];
+  ownedBeardIds: BeardStyleId[];
+}
 
 export interface PlayerNeeds {
   hunger: number;    // 0-100 (100 = full)
@@ -23,6 +102,11 @@ export interface InventoryItem {
   quantity: number;
   durability?: number;    // 0-100 for tools
   maxDurability?: number;
+  // Food expiration tracking
+  purchasedAtHour?: number; // total elapsed game hours at purchase
+  expiresInHours?: number;  // shelf life remaining when stored/bought (base hours outside fridge)
+  freshness?: number;       // 0-100 live percentage
+  spoiled?: boolean;
 }
 
 export interface PlacedFurniture {
@@ -45,6 +129,7 @@ export interface GameSettings {
   cameraView: CameraView;
   controlScheme: ControlScheme;
   muted: boolean;
+  sandboxUnlimitedMoney?: boolean;
 }
 
 export interface GameTime {
@@ -53,6 +138,7 @@ export interface GameTime {
   year: number;
   hour: number;   // 0-23
   minute: number; // 0-59
+  totalHours?: number;
 }
 
 export interface GameNotification {
@@ -85,9 +171,17 @@ export interface RadioRepairState {
   radioPoweredOn: boolean;
 }
 
+export type RepairDeviceType =
+  | 'vintage_radio'
+  | 'smartphone'
+  | 'headphones'
+  | 'game_controller'
+  | 'electric_kettle';
+
 export interface RepairJob {
   id: string;
-  deviceType: 'vintage_radio';
+  hash?: string;
+  deviceType: RepairDeviceType;
   customerAr: string;
   customerEn: string;
   titleAr: string;
@@ -96,6 +190,8 @@ export interface RepairJob {
   complaintEn: string;
   faultAr: string;
   faultEn: string;
+  requiredToolHintAr?: string;
+  requiredToolHintEn?: string;
   rewardEgp: number;
   reputationReward: number;
   difficulty: 1 | 2 | 3;
@@ -125,9 +221,17 @@ export interface InteractionPrompt {
     | 'parts_drawer'
     | 'tv'
     | 'window_home'
-    | 'street_vendor';
+    | 'street_vendor'
+    | 'clothing_shop'
+    | 'barber_shop'
+    | 'restaurant_shop'
+    | 'dealership_shop'
+    | 'garage_bay'
+    | 'enter_vehicle'
+    | 'enter_taxi';
   icon: string;
   distance: number;
+  vehicleId?: string;
 }
 
 export interface LightStates {
@@ -145,6 +249,26 @@ export interface DoorStates {
   homeWindow: boolean;
 }
 
+export type TaxiStatus = 'idle' | 'approaching' | 'waiting' | 'riding' | 'unreachable';
+
+export interface TaxiRideState {
+  status: TaxiStatus;
+  destId: string | null;
+  destNameAr: string;
+  destNameEn: string;
+  destPos: { x: number; z: number } | null;
+  fareEgp: number;
+  distanceM: number;
+}
+
+export interface WaypointState {
+  id: string;
+  labelAr: string;
+  labelEn: string;
+  x: number;
+  z: number;
+}
+
 export interface GameState {
   hasSave: boolean;
   mode: GameMode;
@@ -155,6 +279,7 @@ export interface GameState {
   playerPos: { x: number; y: number; z: number; yaw: number };
   needs: PlayerNeeds;
   inventory: InventoryItem[];
+  fridgeStorage: InventoryItem[];
   placedFurniture: PlacedFurniture[];
   time: GameTime;
   weather: WeatherType;
@@ -165,6 +290,7 @@ export interface GameState {
   radioRepair: RadioRepairState;
   activeJobId: string;
   jobs: RepairJob[];
+  jobHistoryHashes: string[];
   workshopLevel: number;
   notifications: GameNotification[];
   cookingProgress: number;
@@ -173,6 +299,13 @@ export interface GameState {
   selectedIngredients: string[];
   unlockedWallpapers: string[];
   lastNeedsWarningAt: number;
+  // New open-world systems
+  appearance: PlayerAppearance;
+  ownedVehicles: OwnedVehicle[];
+  activeVehicleId: string | null; // currently driven owned vehicle ID
+  waypoint: WaypointState | null;
+  completedTutorials: ToolTutorialId[];
+  lastExpiryWarningAt: number;
 }
 
 export interface StoreItemDef {
@@ -193,6 +326,9 @@ export interface StoreItemDef {
   durability?: number;
   furnitureSlot?: string;
   furnitureZone?: 'home' | 'workshop';
+  perishable?: boolean;
+  foodGroup?: FoodGroup;
+  shelfLifeHours?: number; // hours before expiring outside fridge (3.5x longer in fridge)
 }
 
 export interface RecipeDef {
@@ -224,10 +360,18 @@ export type ActiveModal =
   | 'store'
   | 'inventory'
   | 'kitchen'
+  | 'fridge_storage'
   | 'settings'
   | 'pause'
   | 'workbench'
-  | 'jobs';
+  | 'jobs'
+  | 'vehicles_app'
+  | 'garage'
+  | 'clothing'
+  | 'barber'
+  | 'restaurant'
+  | 'map_taxi'
+  | 'tutorials';
 
 export type RepairPartId =
   | 'screw_0'

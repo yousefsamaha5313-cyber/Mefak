@@ -1,4 +1,5 @@
 import { RecipeDef, StoreItemDef, WallpaperDef } from '../types';
+import { RESTAURANT_MENU } from './shops';
 
 export const COFFEE_MENU: StoreItemDef[] = [
   {
@@ -405,6 +406,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'egg',
     color: '#fef3c7',
     hungerRestore: 14,
+    perishable: true,
+    foodGroup: 'eggs',
+    shelfLifeHours: 36,
   },
   {
     id: 'ing_beans',
@@ -418,6 +422,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'beans',
     color: '#92400e',
     hungerRestore: 22,
+    perishable: true,
+    foodGroup: 'cooked',
+    shelfLifeHours: 24,
   },
   {
     id: 'ing_cheese',
@@ -431,6 +438,27 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'cheese',
     color: '#f8fafc',
     hungerRestore: 16,
+    perishable: true,
+    foodGroup: 'dairy',
+    shelfLifeHours: 22,
+  },
+  {
+    id: 'ing_milk',
+    category: 'food',
+    invCategory: 'drinks',
+    nameAr: 'لبن بلدي طازة (1 لتر)',
+    nameEn: 'Fresh Local Milk (1L)',
+    descAr: 'لبن طازة مغلي للشرب أو الشاي بلبن والسحلب.',
+    descEn: 'Fresh whole milk — refrigerate so it stays fresh longer.',
+    priceEgp: 30,
+    icon: 'water',
+    color: '#f8fafc',
+    hungerRestore: 12,
+    thirstRestore: 30,
+    energyRestore: 10,
+    perishable: true,
+    foodGroup: 'dairy',
+    shelfLifeHours: 16,
   },
   {
     id: 'ing_tomato',
@@ -444,6 +472,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'tomato',
     color: '#dc2626',
     hungerRestore: 8,
+    perishable: true,
+    foodGroup: 'vegetable',
+    shelfLifeHours: 28,
   },
   {
     id: 'ing_potato',
@@ -457,6 +488,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'potato',
     color: '#ca8a04',
     hungerRestore: 12,
+    perishable: true,
+    foodGroup: 'vegetable',
+    shelfLifeHours: 72,
   },
   {
     id: 'ing_onion',
@@ -470,6 +504,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'onion',
     color: '#9d174d',
     hungerRestore: 4,
+    perishable: true,
+    foodGroup: 'vegetable',
+    shelfLifeHours: 96,
   },
   {
     id: 'ing_bread',
@@ -483,6 +520,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'bread',
     color: '#d97706',
     hungerRestore: 18,
+    perishable: true,
+    foodGroup: 'bakery',
+    shelfLifeHours: 32,
   },
   {
     id: 'ing_rice',
@@ -496,6 +536,7 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'rice',
     color: '#f1f5f9',
     hungerRestore: 14,
+    foodGroup: 'pantry',
   },
   {
     id: 'ing_pasta',
@@ -509,6 +550,7 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'pasta',
     color: '#fbbf24',
     hungerRestore: 15,
+    foodGroup: 'pantry',
   },
   {
     id: 'ing_chicken',
@@ -522,6 +564,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'chicken',
     color: '#f97316',
     hungerRestore: 28,
+    perishable: true,
+    foodGroup: 'chicken',
+    shelfLifeHours: 14,
   },
   {
     id: 'ing_meat',
@@ -535,6 +580,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     icon: 'meat',
     color: '#991b1b',
     hungerRestore: 34,
+    perishable: true,
+    foodGroup: 'meat',
+    shelfLifeHours: 12,
   },
   {
     id: 'ing_mango',
@@ -549,6 +597,9 @@ export const STORE_ITEMS: StoreItemDef[] = [
     color: '#d97706',
     hungerRestore: 16,
     thirstRestore: 22,
+    perishable: true,
+    foodGroup: 'fruit',
+    shelfLifeHours: 24,
   },
   {
     id: 'ing_oil',
@@ -616,7 +667,7 @@ export const STORE_ITEMS: StoreItemDef[] = [
 ];
 
 export const ALL_ITEMS_BY_ID: Record<string, StoreItemDef> = Object.fromEntries(
-  [...STORE_ITEMS, ...COFFEE_MENU].map((it) => [it.id, it])
+  [...STORE_ITEMS, ...COFFEE_MENU, ...RESTAURANT_MENU].map((it) => [it.id, it])
 );
 
 export const RECIPES: RecipeDef[] = [

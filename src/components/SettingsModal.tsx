@@ -1,16 +1,17 @@
 import { Settings, X, Trash2 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { t } from '../data/i18n';
-import { CameraView, ControlScheme, GameSettings, GraphicsQuality, Language } from '../types';
+import { CameraView, ControlScheme, GameMode, GameSettings, GraphicsQuality, Language } from '../types';
 
 interface SettingsModalProps {
+  mode: GameMode;
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
   onResetSave: () => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ settings, onChange, onResetSave, onClose }: SettingsModalProps) {
+export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }: SettingsModalProps) {
   const lang = settings.language;
   const isRtl = lang === 'ar-eg';
   const upd = (patch: Partial<GameSettings>) => onChange({ ...settings, ...patch });
@@ -118,8 +119,8 @@ export function SettingsModal({ settings, onChange, onResetSave, onClose }: Sett
           {/* Graphics Quality */}
           <div>
             <div className="text-xs font-bold text-[#fbbf24] mb-2">{t(lang, 'graphicsLabel')}</div>
-            <div className="grid grid-cols-3 gap-2">
-              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((q) => (
                 <button
                   key={q}
                   type="button"
@@ -130,11 +131,38 @@ export function SettingsModal({ settings, onChange, onResetSave, onClose }: Sett
                       : 'bg-[#142742] text-[#dce6f2] border-white/10'
                   }`}
                 >
-                  {t(lang, q)}
+                  {q === 'ultra' ? (isRtl ? 'فائق (Ultra)' : 'Ultra') : t(lang, q)}
                 </button>
               ))}
             </div>
           </div>
+
+          {/* Sandbox-Only Unlimited Money Toggle (NEVER shown in Career Mode!) */}
+          {mode === 'sandbox' && (
+            <div className="p-3.5 rounded-xl bg-[#10253f] border border-[#22d3ee]/45 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-extrabold text-[#67e8f9]">
+                  {isRtl ? 'فلوس لا نهائية (وضع Sandbox فقط)' : 'Unlimited Money (Sandbox Only)'}
+                </div>
+                <div className="text-[10px] text-[#cbd5e1]">
+                  {isRtl
+                    ? 'اقفلها لو عايز تجرّب اقتصاد محدود حتى في وضع الساندبوكس.'
+                    : 'Toggle off if you want finite EGP even inside Sandbox mode.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => upd({ sandboxUnlimitedMoney: !(settings.sandboxUnlimitedMoney ?? true) })}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                  (settings.sandboxUnlimitedMoney ?? true)
+                    ? 'bg-[#22c55e] text-[#052e16]'
+                    : 'bg-white/15 text-[#cbd5e1]'
+                }`}
+              >
+                {(settings.sandboxUnlimitedMoney ?? true) ? (isRtl ? 'مفعّل' : 'ON') : isRtl ? 'مقفول' : 'OFF'}
+              </button>
+            </div>
+          )}
 
           {/* Wallpaper Picker */}
           <div>

@@ -11,10 +11,11 @@ import {
   Power,
   CheckCircle2,
   ArrowLeft,
+  HelpCircle,
 } from 'lucide-react';
 import { t } from '../data/i18n';
 import { isRadioReassembled } from '../data/repairs';
-import { InventoryItem, Language, RadioRepairState, RepairJob, RepairPartId, RepairTool } from '../types';
+import { InventoryItem, Language, RadioRepairState, RepairJob, RepairPartId, RepairTool, ToolTutorialId } from '../types';
 
 interface RepairWorkbenchHUDProps {
   lang: Language;
@@ -31,6 +32,7 @@ interface RepairWorkbenchHUDProps {
   onFlip: () => void;
   onTestPower: () => void;
   onCompleteJob: () => void;
+  onOpenTutorial?: (toolId?: ToolTutorialId) => void;
   onExit: () => void;
 }
 
@@ -68,6 +70,7 @@ export function RepairWorkbenchHUD({
   onFlip,
   onTestPower,
   onCompleteJob,
+  onOpenTutorial,
   onExit,
 }: RepairWorkbenchHUDProps) {
   const isRtl = lang === 'ar-eg';
@@ -96,7 +99,9 @@ export function RepairWorkbenchHUD({
   const tools: { id: RepairTool; label: string; icon: typeof Hand; badge?: string }[] = [
     { id: 'hand', label: t(lang, 'toolHand'), icon: Hand },
     { id: 'screwdriver', label: t(lang, 'toolScrewdriver'), icon: Wrench, badge: `${getDurability('tool_screwdriver')}%` },
+    { id: 'flathead', label: isRtl ? 'مفك عادة' : 'Flathead', icon: Wrench },
     { id: 'pliers', label: t(lang, 'toolPliers'), icon: Scissors, badge: `${getDurability('tool_pliers')}%` },
+    { id: 'tweezers', label: isRtl ? 'ملقط دقيق' : 'Tweezers', icon: Scissors },
     { id: 'multimeter', label: t(lang, 'toolMultimeter'), icon: Gauge, badge: `${getDurability('tool_multimeter')}%` },
     { id: 'soldering', label: t(lang, 'toolSoldering'), icon: Flame, badge: `${getDurability('tool_soldering')}%` },
     { id: 'part', label: t(lang, 'toolPart'), icon: Cpu, badge: `×${capQty}` },
@@ -119,6 +124,17 @@ export function RepairWorkbenchHUD({
             <div className="bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-3 py-2 text-xs font-bold text-[#fbbf24]">
               {activeJob ? (isRtl ? activeJob.titleAr : activeJob.titleEn) : t(lang, 'workbenchTitle')}
             </div>
+            {onOpenTutorial && (
+              <button
+                type="button"
+                onClick={() => onOpenTutorial(undefined)}
+                title={isRtl ? 'شرح العدد' : 'Tool Guide'}
+                className="min-h-[40px] px-3 rounded-xl bg-[#0a1628]/92 border border-[#22d3ee]/45 text-[#67e8f9] flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+              >
+                <HelpCircle className="w-4 h-4" />
+                <span className="hidden sm:inline">{isRtl ? 'شرح' : 'Guide'}</span>
+              </button>
+            )}
           </div>
           <div className="bg-[#0a1628]/88 border border-white/12 rounded-xl px-3.5 py-2 text-xs text-[#e8eef6]">
             {guideText}

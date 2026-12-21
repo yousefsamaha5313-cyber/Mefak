@@ -1,22 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveModal,
+  BeardStyleId,
   GameMode,
   GameNotification,
   GameSettings,
   GameState,
+  HairStyleId,
   InteractionPrompt,
   InventoryItem,
+  PlayerAppearance,
   PlayerZone,
   RecipeDef,
   RepairPartId,
   RepairTool,
   StoreItemDef,
+  TaxiRideState,
+  ToolTutorialId,
   WeatherType,
+  WheelStyle,
 } from './types';
 import { ALL_ITEMS_BY_ID } from './data/catalog';
+import { CityLocationDef, findRoadPath, PARKING_SPOTS, WORLD_HALF } from './data/cityMap';
 import { t } from './data/i18n';
-import { createInitialJobs, createInitialRadioRepairState, isRadioReassembled } from './data/repairs';
+import { createInitialJobs, createInitialRadioRepairState, generateProceduralJob, isRadioReassembled } from './data/repairs';
+import { ClothingItemDef } from './data/shops';
+import { calculateResaleValue, createOwnedVehicle, VEHICLE_BY_ID } from './data/vehicles';
 import { MefakAudioEngine } from './game/audio';
 import { MefakEngine } from './game/EngineController';
 import { TitleScreen } from './components/TitleScreen';
@@ -29,6 +38,12 @@ import { PhoneModal } from './components/PhoneModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PauseModal } from './components/PauseModal';
 import { RepairWorkbenchHUD } from './components/RepairWorkbenchHUD';
+import { CityMapModal } from './components/CityMapModal';
+import { VehiclesAppModal } from './components/VehiclesAppModal';
+import { GarageModal } from './components/GarageModal';
+import { BarbershopModal, ClothingStoreModal, RestaurantModal } from './components/ShopModals';
+import { FridgeStorageModal } from './components/FridgeStorageModal';
+import { ToolTutorialModal } from './components/ToolTutorialModal';
 
 const SAVE_KEY = 'mefak_save_v1';
 
@@ -45,11 +60,65 @@ const DEFAULT_SETTINGS: GameSettings = {
   cameraView: 'first',
   controlScheme: 'auto',
   muted: false,
+  sandboxUnlimitedMoney: true,
 };
 
-function createStarterInventory(mode: GameMode): InventoryItem[] {
+const DEFAULT_APPEARANCE: PlayerAppearance = {
+  shirtColor: '#2b4a68',
+  pantsColor: '#1e293b',
+  jacketColor: '#d97706',
+  shoesColor: '#2b1b12',
+  outfit: 'mechanic',
+  hairStyle: 'short',
+  hairColor: '#1a1410',
+  beardStyle: 'stubble',
+  ownedClothingIds: ['shirt_navy', 'pants_charcoal', 'jacket_amber', 'shoes_leather', 'outfit_mechanic', 'jacket_none'],
+  ownedHairIds: ['short'],
+  ownedBeardIds: ['none', 'stubble'],
+};
+
+const IDLE_TAXI: TaxiRideState = {
+  status: 'idle',
+  destId: null,
+  destNameAr: '',
+  destNameEn: '',
+  destPos: null,
+  distanceM: 0,
+  fareEgp: 0,
+};
+
+function isMoneyUnlimited(state: Pick<GameState, 'mode' | 'settings'>): boolean {
+  return state.mode === 'sandbox' && (state.settings.sandboxUnlimitedMoney ?? true);
+}
+
+function attachPerishableMeta(item: InventoryItem, totalHours: number): InventoryItem {
+  const def = ALL_ITEMS_BY_ID[item.id];
+  if (!def?.perishable) return item;
+  return {
+    ...item,
+    purchasedAtHour: item.purchasedAtHour ?? totalHours,
+    expiresInHours: item.expiresInHours ?? def.shelfLifeHours ?? 24,
+    freshness: item.freshness ?? 100,
+    spoiled: item.spoiled ?? false,
+  };
+}
+
+function mapToolToTutorialId(tool: RepairTool): ToolTutorialId | null {
+  switch (tool) {
+    case 'screwdriver': return 'phillips';
+    case 'flathead': return 'flathead';
+    case 'pliers': return 'pliers';
+    case 'tweezers': return 'tweezers';
+    case 'multimeter': return 'multimeter';
+    case 'soldering': return 'soldering';
+    case 'part': return 'parts_tray';
+    default: return null;
+  }
+}
+
+function createStarterInventory(mode: GameMode, totalHours = 9.5): InventoryItem[] {
   const toolDur = 100;
-  return [
+  const raw: InventoryItem[] = [
     { id: 'tool_screwdriver', category: 'tools', quantity: 1, durability: toolDur, maxDurability: 100 },
     { id: 'tool_pliers', category: 'tools', quantity: 1, durability: toolDur, maxDurability: 100 },
     { id: 'tool_multimeter', category: 'tools', quantity: 1, durability: toolDur, maxDurability: 100 },
@@ -67,9 +136,12 @@ function createStarterInventory(mode: GameMode): InventoryItem[] {
     { id: 'cold_water', category: 'drinks', quantity: 2 },
     { id: 'tea_koshary', category: 'drinks', quantity: 1 },
   ];
+  return raw.map((it) => attachPerishableMeta(it, totalHours));
 }
 
 function createFreshState(mode: GameMode, settingsOverride?: GameSettings): GameState {
+  const initialTotalHours = 9.5;
+  const initJobs = createInitialJobs();
   return {
     hasSave: true,
     mode,
@@ -79,25 +151,37 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
     zone: 'street',
     playerPos: { x: 0.4, y: 0.16, z: 3.5, yaw: -Math.PI * 0.42 },
     needs: { hunger: 78, thirst: 74, energy: 86, tiredness: 18, health: 100 },
-    inventory: createStarterInventory(mode),
+    inventory: createStarterInventory(mode, initialTotalHours),
+    fridgeStorage: [],
     placedFurniture: [],
-    time: { day: 1, month: 4, year: 2026, hour: 9, minute: 30 },
+    time: { day: 1, month: 4, year: 2026, hour: 9, minute: 30, totalHours: initialTotalHours },
     weather: 'sunny',
     temperature: 26,
     settings: settingsOverride ? { ...settingsOverride } : { ...DEFAULT_SETTINGS },
     lights: { homeLiving: true, homeBedroom: true, homeKitchen: true, workshop: true },
     doors: { homeFront: true, workshopFront: true, fridge: false, cabinet: false, homeWindow: false },
     radioRepair: createInitialRadioRepairState(),
-    activeJobId: 'job_radio_01',
-    jobs: createInitialJobs(),
+    activeJobId: initJobs[0]?.id ?? 'job_radio_01',
+    jobs: initJobs,
+    jobHistoryHashes: initJobs.map((j) => j.hash).filter((h): h is string => Boolean(h)),
     workshopLevel: 1,
+    appearance: {
+      ...DEFAULT_APPEARANCE,
+      ownedClothingIds: [...DEFAULT_APPEARANCE.ownedClothingIds],
+      ownedHairIds: [...DEFAULT_APPEARANCE.ownedHairIds],
+      ownedBeardIds: [...DEFAULT_APPEARANCE.ownedBeardIds],
+    },
+    ownedVehicles: [],
+    activeVehicleId: null,
+    waypoint: null,
+    completedTutorials: [],
     notifications: [
       {
         id: 'welcome',
         titleAr: 'أهلاً بيك في مِفَك!',
         titleEn: 'Welcome to MEFAK!',
-        bodyAr: 'عدّي على ورشة مِفَك عشان تبدأ تصليح راديو الحاج حسين.',
-        bodyEn: "Head over to MEFAK Workshop to repair Hag Hussein's vintage radio.",
+        bodyAr: 'عدّي على ورشة مِفَك عشان تبدأ تصليح جهاز الزبون أو لف في المدينة الجديدة.',
+        bodyEn: 'Visit MEFAK Workshop to start repairing or explore the expanded city.',
         timestamp: '09:30',
         kind: 'info',
       },
@@ -108,6 +192,7 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
     selectedIngredients: [],
     unlockedWallpapers: ['cairo_night', 'nile_sunset', 'emerald_pcb', 'vintage_wood', 'desert_dawn'],
     lastNeedsWarningAt: 0,
+    lastExpiryWarningAt: 0,
   };
 }
 
@@ -115,9 +200,10 @@ function loadSavedState(): GameState | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
+    const parsed = JSON.parse(raw) as Partial<GameState>;
     if (!parsed || !parsed.settings || !parsed.needs || !parsed.radioRepair) return null;
     const defaults = createFreshState(parsed.mode ?? 'career');
+    const totalHours = parsed.time?.totalHours ?? ((parsed.time?.day ?? 1) - 1) * 24 + (parsed.time?.hour ?? 9) + (parsed.time?.minute ?? 30) / 60;
     return {
       ...defaults,
       ...parsed,
@@ -125,7 +211,23 @@ function loadSavedState(): GameState | null {
       needs: { ...defaults.needs, ...parsed.needs },
       lights: { ...defaults.lights, ...parsed.lights },
       doors: { ...defaults.doors, ...parsed.doors },
+      time: { ...defaults.time, ...(parsed.time ?? {}), totalHours },
+      inventory: (parsed.inventory ?? defaults.inventory).map((it) => attachPerishableMeta(it, totalHours)),
+      fridgeStorage: (parsed.fridgeStorage ?? []).map((it) => attachPerishableMeta(it, totalHours)),
+      appearance: {
+        ...DEFAULT_APPEARANCE,
+        ...(parsed.appearance ?? {}),
+        ownedClothingIds: parsed.appearance?.ownedClothingIds ?? [...DEFAULT_APPEARANCE.ownedClothingIds],
+        ownedHairIds: parsed.appearance?.ownedHairIds ?? [...DEFAULT_APPEARANCE.ownedHairIds],
+        ownedBeardIds: parsed.appearance?.ownedBeardIds ?? [...DEFAULT_APPEARANCE.ownedBeardIds],
+      },
+      ownedVehicles: parsed.ownedVehicles ?? [],
+      activeVehicleId: null,
+      waypoint: parsed.waypoint ?? null,
+      jobHistoryHashes: parsed.jobHistoryHashes ?? defaults.jobHistoryHashes,
+      completedTutorials: parsed.completedTutorials ?? [],
       workshopLevel: parsed.workshopLevel ?? 1,
+      lastExpiryWarningAt: parsed.lastExpiryWarningAt ?? 0,
     };
   } catch {
     return null;
@@ -144,6 +246,12 @@ export default function App() {
   const [hoveredPart, setHoveredPart] = useState<RepairPartId | null>(null);
   const [multimeterReading, setMultimeterReading] = useState<string>('---');
   const [benchFeedback, setBenchFeedback] = useState<string>('');
+  const [driveSpeedKmh, setDriveSpeedKmh] = useState<number>(0);
+  const [taxiRide, setTaxiRide] = useState<TaxiRideState>(IDLE_TAXI);
+  const [garageVehicleId, setGarageVehicleId] = useState<string | null>(null);
+  const [mapInitialTab, setMapInitialTab] = useState<'map' | 'taxi'>('taxi');
+  const [tutorialToolId, setTutorialToolId] = useState<ToolTutorialId | undefined>(undefined);
+  const [tutorialReturnModal, setTutorialReturnModal] = useState<ActiveModal>('none');
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<MefakEngine | null>(null);
@@ -215,10 +323,10 @@ export default function App() {
     audioRef.current?.updateSettings(game.settings);
   }, [game.settings]);
 
-  // Helper: deduct durability from a workshop tool (in career mode)
+  // Helper: deduct durability from a workshop tool (strictly enforced in career mode)
   const consumeToolDurability = useCallback((toolItemId: string, amount: number): boolean => {
     const curr = gameRef.current;
-    if (curr.mode === 'sandbox') return true;
+    if (isMoneyUnlimited(curr)) return true;
     const tool = curr.inventory.find((i) => i.id === toolItemId);
     const dur = tool?.durability ?? 0;
     if (!tool || dur <= 0) {
@@ -256,7 +364,7 @@ export default function App() {
       // Screws 0..3
       if (partId.startsWith('screw_')) {
         const idx = Number(partId.split('_')[1]);
-        if (tool !== 'screwdriver') {
+        if (tool !== 'screwdriver' && tool !== 'flathead') {
           return say('اختار المفك الأول عشان تفك أو تربط المسامير!', 'Select the screwdriver first!', 'error');
         }
         if (r.backCoverRemoved && !r.screwsRemoved[idx]) {
@@ -308,8 +416,8 @@ export default function App() {
         if (!r.backCoverRemoved) {
           return say('شيل الغطاء الخلفي الأول.', 'Remove the back cover first.', 'error');
         }
-        if (tool !== 'pliers' && tool !== 'soldering') {
-          return say('اختار الزرادية عشان تفصل أو توصل السلك بأمان.', 'Select Pliers to safely disconnect/reconnect wires.', 'error');
+        if (tool !== 'pliers' && tool !== 'tweezers' && tool !== 'soldering') {
+          return say('اختار الزرادية أو الملقط عشان تفصل السلك بأمان.', 'Select Pliers or Tweezers to safely handle wires.', 'error');
         }
         if (!consumeToolDurability('tool_pliers', 3)) return;
         const key = partId === 'wire_red' ? 'red' : partId === 'wire_black' ? 'black' : 'yellow';
@@ -399,18 +507,17 @@ export default function App() {
             return say('المكثف ده اتغيّر خلاص وبقى جديد!', 'This capacitor is already replaced!', 'click');
           }
           const capItem = curr.inventory.find((i) => i.id === 'part_capacitor');
-          if (curr.mode !== 'sandbox' && (!capItem || capItem.quantity <= 0)) {
+          if (!isMoneyUnlimited(curr) && (!capItem || capItem.quantity <= 0)) {
             return say('معندكش مكثف جديد! اطلب واحد من "اطلب ده".', 'No spare capacitor! Buy one from Otlob Da.', 'error');
           }
           if (!consumeToolDurability('tool_soldering', 8)) return;
           setGame((prev) => ({
             ...prev,
-            inventory:
-              prev.mode === 'sandbox'
-                ? prev.inventory
-                : prev.inventory.map((it) =>
-                    it.id === 'part_capacitor' ? { ...it, quantity: Math.max(0, it.quantity - 1) } : it
-                  ),
+            inventory: isMoneyUnlimited(prev)
+              ? prev.inventory
+              : prev.inventory.map((it) =>
+                  it.id === 'part_capacitor' ? { ...it, quantity: Math.max(0, it.quantity - 1) } : it
+                ),
             radioRepair: { ...prev.radioRepair, capacitorReplaced: true, testedWithMultimeter: true },
           }));
           setMultimeterReading('1000 µF OK');
@@ -469,7 +576,41 @@ export default function App() {
         case 'fridge':
           setGame((p) => ({ ...p, doors: { ...p.doors, fridge: !p.doors.fridge } }));
           audioRef.current?.playSfx('fridge');
-          setActiveModal('kitchen');
+          setActiveModal('fridge_storage');
+          break;
+        case 'clothing_shop':
+          audioRef.current?.playSfx('click');
+          showToast(ar ? 'أهلاً بيك في محل هدوم الحارة! اتفرج على التشكيلة.' : 'Welcome to Harah Clothing Store!', true);
+          setActiveModal('clothing');
+          break;
+        case 'barber_shop':
+          audioRef.current?.playSfx('click');
+          showToast(ar ? 'نعيماً مقدماً يا أسطى! عايز قصة إيه النهاردة؟' : 'Welcome to the barbershop! Pick a fresh cut.', true);
+          setActiveModal('barber');
+          break;
+        case 'restaurant_shop':
+          audioRef.current?.playSfx('click');
+          showToast(ar ? 'أهلاً في مطعم أبو علي! أحلى مشويات وكشري سخن.' : 'Welcome to Abu Ali Restaurant!', true);
+          setActiveModal('restaurant');
+          break;
+        case 'dealership_shop':
+          audioRef.current?.playSfx('click');
+          setActiveModal('vehicles_app');
+          break;
+        case 'garage_bay':
+          audioRef.current?.playSfx('click');
+          setActiveModal('garage');
+          break;
+        case 'enter_vehicle':
+          if (prompt.vehicleId) {
+            audioRef.current?.playSfx('door');
+            setGame((p) => ({ ...p, activeVehicleId: prompt.vehicleId ?? null }));
+            showToast(ar ? 'ركبت! استخدم الأسهم أو الجويستيك للسواقة.' : 'Driving! Use WASD/arrows or joystick to drive.');
+          }
+          break;
+        case 'enter_taxi':
+          audioRef.current?.playSfx('door');
+          engineRef.current?.boardTaxi();
           break;
         case 'stove':
           audioRef.current?.playSfx('click');
@@ -602,6 +743,10 @@ export default function App() {
         hour: gameRef.current.time.hour,
         minute: gameRef.current.time.minute,
         weather: gameRef.current.weather,
+        appearance: gameRef.current.appearance,
+        ownedVehicles: gameRef.current.ownedVehicles,
+        activeVehicleId: gameRef.current.activeVehicleId,
+        waypoint: gameRef.current.waypoint,
       },
       gameRef.current.playerPos,
       audioRef.current,
@@ -612,6 +757,55 @@ export default function App() {
         onRepairPartClick: handleRepairPartClick,
         onRepairPartHover: (part) => setHoveredPart(part),
         onInteractTrigger: handleInteractTrigger,
+        onDriveSpeedChange: (spd) => setDriveSpeedKmh(spd),
+        onVehicleDamage: (vehId, bodyLoss, engineLoss, tireLoss) => {
+          setGame((prev) => ({
+            ...prev,
+            ownedVehicles: prev.ownedVehicles.map((v) =>
+              v.id === vehId
+                ? {
+                    ...v,
+                    bodyCond: Math.max(0, v.bodyCond - bodyLoss),
+                    engineCond: Math.max(0, v.engineCond - engineLoss),
+                    tireCond: Math.max(0, v.tireCond - tireLoss),
+                  }
+                : v
+            ),
+          }));
+        },
+        onVehiclePosUpdate: (vehId, x, z, yaw) => {
+          setGame((prev) => ({
+            ...prev,
+            ownedVehicles: prev.ownedVehicles.map((v) =>
+              v.id === vehId ? { ...v, parkedPos: { x, z, yaw } } : v
+            ),
+          }));
+        },
+        onTaxiStatusChange: (status) => {
+          setTaxiRide((prev) => ({ ...prev, status }));
+          const ar = gameRef.current.settings.language === 'ar-eg';
+          if (status === 'waiting') {
+            audioRef.current?.playSfx('coin');
+            showToast(ar ? 'التاكسي وصل ومستنيك قدامك!' : 'Your taxi has arrived and is waiting!', true);
+          }
+        },
+        onTaxiArrivedDest: (fareEgp) => {
+          setTaxiRide(IDLE_TAXI);
+          const curr = gameRef.current;
+          const ar = curr.settings.language === 'ar-eg';
+          setGame((prev) => {
+            const nextMoney = isMoneyUnlimited(prev) ? prev.money : Math.max(0, prev.money - fareEgp);
+            const nextState = { ...prev, money: nextMoney, waypoint: null };
+            saveToDisk(nextState, true);
+            return nextState;
+          });
+          audioRef.current?.playSfx('coin');
+          showToast(
+            ar ? `وصلنا بالسلامة! الأجرة ${fareEgp} ج.م.` : `Arrived safely! Fare: ${fareEgp} EGP.`,
+            true
+          );
+          pushNotification('رحلة تاكسي', 'Taxi Ride', `دفعت ${fareEgp} ج.م أجرة المشوار.`, `Paid ${fareEgp} EGP taxi fare.`, 'money');
+        },
       }
     );
     engineRef.current = engine;
@@ -619,7 +813,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [handleRepairPartClick, handleInteractTrigger]);
+  }, [handleRepairPartClick, handleInteractTrigger, showToast, pushNotification, saveToDisk]);
 
   // Push lightweight state sync to engine whenever relevant state changes
   useEffect(() => {
@@ -635,8 +829,27 @@ export default function App() {
       hour: game.time.hour,
       minute: game.time.minute,
       weather: game.weather,
+      appearance: game.appearance,
+      ownedVehicles: game.ownedVehicles,
+      activeVehicleId: game.activeVehicleId,
+      waypoint: game.waypoint,
     });
-  }, [screen, activeModal, game.settings, game.lights, game.doors, game.placedFurniture, game.radioRepair, game.time.hour, game.time.minute, game.weather]);
+  }, [
+    screen,
+    activeModal,
+    game.settings,
+    game.lights,
+    game.doors,
+    game.placedFurniture,
+    game.radioRepair,
+    game.time.hour,
+    game.time.minute,
+    game.weather,
+    game.appearance,
+    game.ownedVehicles,
+    game.activeVehicleId,
+    game.waypoint,
+  ]);
 
   // Global keyboard shortcuts (C = switch camera, Esc = pause/close)
   useEffect(() => {
@@ -655,14 +868,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [screen, activeModal]);
 
-  // In-game simulation clock, weather shifts & player needs decay
+  // In-game simulation clock, weather shifts, player needs & REAL food expiration decay!
   useEffect(() => {
     if (screen !== 'playing' || activeModal === 'pause') return;
     const id = window.setInterval(() => {
+      const deltaGameHours = 1.5 / 60;
       setGame((prev) => {
         let minute = prev.time.minute + 1.5;
         let hour = prev.time.hour;
         let day = prev.time.day;
+        const totalHours = (prev.time.totalHours ?? day * 24 + hour + minute / 60) + deltaGameHours;
         let weather: WeatherType = prev.weather;
         let temperature = prev.temperature;
 
@@ -673,7 +888,6 @@ export default function App() {
             hour = 0;
             day += 1;
           }
-          // Gentle weather shift every few hours
           if (hour % 4 === 0 && Math.random() < 0.45) {
             const list: WeatherType[] = ['sunny', 'cloudy', 'rainy', 'dusty'];
             weather = list[Math.floor(Math.random() * list.length)];
@@ -687,17 +901,58 @@ export default function App() {
         const tiredness = Math.min(100, prev.needs.tiredness + 0.08);
         const health = hunger < 10 || thirst < 10 ? Math.max(0, prev.needs.health - 0.25) : prev.needs.health;
 
+        const decayList = (items: InventoryItem[], chilled: boolean) =>
+          items.map((it) => {
+            const def = ALL_ITEMS_BY_ID[it.id];
+            if (!def?.perishable || it.spoiled) return it;
+            const shelf = it.expiresInHours ?? def.shelfLifeHours ?? 24;
+            const ratePerHr = 100 / Math.max(1, shelf);
+            const effRate = chilled ? ratePerHr / 3.5 : ratePerHr;
+            const nextFresh = Math.max(0, (it.freshness ?? 100) - effRate * deltaGameHours);
+            return {
+              ...it,
+              freshness: nextFresh,
+              spoiled: nextFresh <= 0,
+            };
+          });
+
         return {
           ...prev,
-          time: { ...prev.time, day, hour, minute },
+          time: { ...prev.time, day, hour, minute, totalHours },
           weather,
           temperature,
           needs: { hunger, thirst, energy, tiredness, health },
+          inventory: decayList(prev.inventory, false),
+          fridgeStorage: decayList(prev.fridgeStorage, true),
         };
       });
     }, 1000);
     return () => window.clearInterval(id);
   }, [screen, activeModal]);
+
+  // Food expiration & spoilage warning notification (throttled)
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    const now = Date.now();
+    if (now - (game.lastExpiryWarningAt ?? 0) < 45000) return;
+    const spoiledAny = [...game.inventory, ...game.fridgeStorage].find((it) => ALL_ITEMS_BY_ID[it.id]?.perishable && it.spoiled);
+    const soonAny = [...game.inventory, ...game.fridgeStorage].find(
+      (it) => ALL_ITEMS_BY_ID[it.id]?.perishable && !it.spoiled && (it.freshness ?? 100) < 28
+    );
+    if (spoiledAny) {
+      const def = ALL_ITEMS_BY_ID[spoiledAny.id];
+      const msg = lang === 'ar-eg' ? `انتبه! ${def?.nameAr ?? 'أكل'} باظ.. ارميه عشان صحتك!` : `Warning: ${def?.nameEn ?? 'Food'} spoiled! Discard it.`;
+      showToast(msg, true);
+      pushNotification('أكل باظ', 'Food Spoiled', msg, msg, 'needs');
+      setGame((p) => ({ ...p, lastExpiryWarningAt: now }));
+    } else if (soonAny) {
+      const def = ALL_ITEMS_BY_ID[soonAny.id];
+      const msg = lang === 'ar-eg' ? `خلّي بالك: ${def?.nameAr ?? 'أكل'} قريب يبوظ، حطه في التلاجة!` : `${def?.nameEn ?? 'Food'} is expiring soon — put it in the fridge!`;
+      showToast(msg);
+      pushNotification('صلاحية قريبة', 'Expiring Soon', msg, msg, 'needs');
+      setGame((p) => ({ ...p, lastExpiryWarningAt: now }));
+    }
+  }, [screen, game.inventory, game.fridgeStorage, game.lastExpiryWarningAt, lang, showToast, pushNotification]);
 
   // Sensible needs notifications (never spams!)
   useEffect(() => {
@@ -732,45 +987,57 @@ export default function App() {
     if (zone === 'home') engineRef.current?.teleportPlayer(-10.2, -4.0, Math.PI * 0.5);
     else if (zone === 'workshop') engineRef.current?.teleportPlayer(10.6, -5.0, -Math.PI * 0.5);
     else if (zone === 'ahwa') engineRef.current?.teleportPlayer(3.8, 5.5, -Math.PI * 0.5);
+    else if (zone === 'garage') engineRef.current?.teleportPlayer(-12.5, -24.5, 0);
+    else if (zone === 'dealership') engineRef.current?.teleportPlayer(14.5, -24.5, 0);
+    else if (zone === 'clothing') engineRef.current?.teleportPlayer(-12.5, 24.5, Math.PI);
+    else if (zone === 'barber') engineRef.current?.teleportPlayer(-24.0, 24.5, Math.PI);
+    else if (zone === 'restaurant') engineRef.current?.teleportPlayer(12.5, 24.5, Math.PI);
+    else if (zone === 'parking') engineRef.current?.teleportPlayer(24.0, 24.0, Math.PI);
     else engineRef.current?.teleportPlayer(0.4, 3.5, -Math.PI * 0.42);
     setActiveModal('none');
   }, []);
 
-  // Purchase handler (shared across Coffee Shop and "اطلب ده" Store)
+  // Purchase handler (shared across Coffee Shop, Restaurant, and "اطلب ده" Store)
   const handlePurchase = useCallback(
     (item: StoreItemDef, qty = 1) => {
       const total = item.priceEgp * qty;
       const curr = gameRef.current;
-      if (curr.mode !== 'sandbox' && curr.money < total) {
+      if (!isMoneyUnlimited(curr) && curr.money < total) {
         audioRef.current?.playSfx('error');
         showToast(t(curr.settings.language, 'notEnoughMoney'));
         return;
       }
       audioRef.current?.playSfx('coin');
       setGame((prev) => {
-        const nextMoney = prev.mode === 'sandbox' ? prev.money : prev.money - total;
-        const existing = prev.inventory.find((i) => i.id === item.id);
+        const nextMoney = isMoneyUnlimited(prev) ? prev.money : prev.money - total;
+        const nowH = prev.time.totalHours ?? prev.time.day * 24 + prev.time.hour;
+        const existing = prev.inventory.find((i) => i.id === item.id && !i.spoiled);
         let nextInv: InventoryItem[];
         if (existing) {
           nextInv = prev.inventory.map((i) =>
-            i.id === item.id
+            i === existing
               ? {
                   ...i,
                   quantity: i.quantity + qty,
                   durability: i.category === 'tools' ? 100 : i.durability,
+                  freshness: item.perishable ? 100 : i.freshness,
+                  purchasedAtHour: item.perishable ? nowH : i.purchasedAtHour,
                 }
               : i
           );
         } else {
           nextInv = [
             ...prev.inventory,
-            {
-              id: item.id,
-              category: item.invCategory,
-              quantity: qty,
-              durability: item.invCategory === 'tools' ? 100 : undefined,
-              maxDurability: item.invCategory === 'tools' ? 100 : undefined,
-            },
+            attachPerishableMeta(
+              {
+                id: item.id,
+                category: item.invCategory,
+                quantity: qty,
+                durability: item.invCategory === 'tools' ? 100 : undefined,
+                maxDurability: item.invCategory === 'tools' ? 100 : undefined,
+              },
+              nowH
+            ),
           ];
         }
 
@@ -798,11 +1065,17 @@ export default function App() {
     [showToast, pushNotification, saveToDisk]
   );
 
-  // Consume food/drink/medkit
+  // Consume food/drink/medkit (blocks spoiled food!)
   const handleConsumeItem = useCallback(
     (itemId: string) => {
       const def = ALL_ITEMS_BY_ID[itemId];
       if (!def) return;
+      const entry = gameRef.current.inventory.find((i) => i.id === itemId);
+      if (entry?.spoiled) {
+        audioRef.current?.playSfx('error');
+        showToast(lang === 'ar-eg' ? 'الأكل ده باظ ومينفعش يتاكل! ارميه.' : 'This food is spoiled and unsafe! Discard it.');
+        return;
+      }
       audioRef.current?.playSfx(def.invCategory === 'drinks' ? 'drink' : 'eat');
       setGame((prev) => ({
         ...prev,
@@ -819,12 +1092,74 @@ export default function App() {
       }));
       showToast(t(gameRef.current.settings.language, 'consumed'));
     },
-    [showToast]
+    [lang, showToast]
   );
 
-  // Cook Egyptian recipe (consumes real ingredients!)
+  // Fridge storage handlers
+  const handleMoveToFridge = useCallback((itemId: string, qty: number) => {
+    audioRef.current?.playSfx('fridge');
+    setGame((prev) => {
+      const src = prev.inventory.find((i) => i.id === itemId);
+      if (!src) return prev;
+      const moveQty = Math.min(src.quantity, qty);
+      const nextInv = prev.inventory
+        .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - moveQty } : i))
+        .filter((i) => i.quantity > 0);
+      const existing = prev.fridgeStorage.find((i) => i.id === itemId);
+      const nextFridge = existing
+        ? prev.fridgeStorage.map((i) =>
+            i.id === itemId ? { ...i, quantity: i.quantity + moveQty, freshness: Math.min(i.freshness ?? 100, src.freshness ?? 100) } : i
+          )
+        : [...prev.fridgeStorage, { ...src, quantity: moveQty }];
+      return { ...prev, inventory: nextInv, fridgeStorage: nextFridge };
+    });
+  }, []);
+
+  const handleMoveToInventory = useCallback((itemId: string, qty: number) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => {
+      const src = prev.fridgeStorage.find((i) => i.id === itemId);
+      if (!src) return prev;
+      const moveQty = Math.min(src.quantity, qty);
+      const nextFridge = prev.fridgeStorage
+        .map((i) => (i.id === itemId ? { ...i, quantity: i.quantity - moveQty } : i))
+        .filter((i) => i.quantity > 0);
+      const existing = prev.inventory.find((i) => i.id === itemId);
+      const nextInv = existing
+        ? prev.inventory.map((i) =>
+            i.id === itemId ? { ...i, quantity: i.quantity + moveQty } : i
+          )
+        : [...prev.inventory, { ...src, quantity: moveQty }];
+      return { ...prev, inventory: nextInv, fridgeStorage: nextFridge };
+    });
+  }, []);
+
+  const handleDiscardSpoiled = useCallback(
+    (location: 'fridge' | 'inventory', itemId: string) => {
+      audioRef.current?.playSfx('cover');
+      setGame((prev) =>
+        location === 'fridge'
+          ? { ...prev, fridgeStorage: prev.fridgeStorage.filter((i) => i.id !== itemId) }
+          : { ...prev, inventory: prev.inventory.filter((i) => i.id !== itemId) }
+      );
+      showToast(lang === 'ar-eg' ? 'رميت الأكل البايظ.' : 'Discarded spoiled item.');
+    },
+    [lang, showToast]
+  );
+
+  // Cook Egyptian recipe (blocks spoiled ingredients & consumes real fresh items!)
   const handleCookAndEat = useCallback(
     (recipe: RecipeDef) => {
+      const curr = gameRef.current;
+      const missingOrBad = recipe.ingredients.some((req) => {
+        const it = curr.inventory.find((i) => i.id === req.itemId);
+        return !it || it.spoiled || it.quantity < req.qty;
+      });
+      if (missingOrBad) {
+        audioRef.current?.playSfx('error');
+        showToast(lang === 'ar-eg' ? 'في مكون ناقص أو باظ! جيب طازة الأول.' : 'Missing or spoiled ingredient! Use fresh food.');
+        return;
+      }
       audioRef.current?.playSfx('sizzle');
       setGame((prev) => {
         const nextInv = prev.inventory
@@ -854,19 +1189,347 @@ export default function App() {
     (itemId: string) => {
       const fee = 30;
       const curr = gameRef.current;
-      if (curr.mode !== 'sandbox' && curr.money < fee) {
+      if (!isMoneyUnlimited(curr) && curr.money < fee) {
         audioRef.current?.playSfx('error');
         return showToast(t(curr.settings.language, 'notEnoughMoney'));
       }
       audioRef.current?.playSfx('success');
       setGame((prev) => ({
         ...prev,
-        money: prev.mode === 'sandbox' ? prev.money : prev.money - fee,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - fee,
         inventory: prev.inventory.map((i) => (i.id === itemId ? { ...i, durability: 100 } : i)),
       }));
       showToast(t(curr.settings.language, 'repairedTool'));
     },
     [showToast]
+  );
+
+  // --- Vehicles & Garage Handlers ---
+  const findFreeParkingSpot = useCallback((existing: GameState['ownedVehicles']) => {
+    for (const spot of PARKING_SPOTS) {
+      const taken = existing.some(
+        (v) => !v.inGarage && Math.hypot(v.parkedPos.x - spot.x, v.parkedPos.z - spot.z) < 3.0
+      );
+      if (!taken) return spot;
+    }
+    return PARKING_SPOTS[0];
+  }, []);
+
+  const handleBuyVehicle = useCallback(
+    (catalogId: string) => {
+      const cat = VEHICLE_BY_ID[catalogId];
+      if (!cat) return;
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cat.priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      const spot = findFreeParkingSpot(curr.ownedVehicles);
+      const created = createOwnedVehicle(catalogId, spot);
+      audioRef.current?.playSfx('coin');
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - cat.priceEgp,
+          ownedVehicles: [...prev.ownedVehicles, created],
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(
+        lang === 'ar-eg'
+          ? `مبروك! اشتريت ${cat.brandAr} ${cat.modelAr} وواقفة في الباركنج.`
+          : `Bought ${cat.brandEn} ${cat.modelEn}! Parked in the city lot.`,
+        true
+      );
+      pushNotification('مركبة جديدة', 'New Vehicle', `تم شراء ${cat.brandAr} ${cat.modelAr}.`, `Purchased ${cat.brandEn} ${cat.modelEn}.`, 'money');
+    },
+    [findFreeParkingSpot, lang, pushNotification, saveToDisk, showToast]
+  );
+
+  const handleRetrieveVehicle = useCallback(
+    (vehId: string) => {
+      const curr = gameRef.current;
+      const spot = findFreeParkingSpot(curr.ownedVehicles);
+      audioRef.current?.playSfx('click');
+      setGame((prev) => ({
+        ...prev,
+        ownedVehicles: prev.ownedVehicles.map((v) =>
+          v.id === vehId ? { ...v, inGarage: false, parkedPos: { ...spot } } : v
+        ),
+        waypoint: { id: `veh_${vehId}`, x: spot.x, z: spot.z, labelAr: 'مركبتك', labelEn: 'Your Vehicle' },
+      }));
+      showToast(lang === 'ar-eg' ? 'خرجت مركبتك للباركنج واتحطلك علامة عليها!' : 'Vehicle retrieved to the parking lot with a waypoint!');
+      setActiveModal('none');
+    },
+    [findFreeParkingSpot, lang, showToast]
+  );
+
+  const handleStoreInGarage = useCallback(
+    (vehId: string) => {
+      audioRef.current?.playSfx('door');
+      setGame((prev) => ({
+        ...prev,
+        activeVehicleId: prev.activeVehicleId === vehId ? null : prev.activeVehicleId,
+        ownedVehicles: prev.ownedVehicles.map((v) => (v.id === vehId ? { ...v, inGarage: true } : v)),
+      }));
+      showToast(lang === 'ar-eg' ? 'دخلت المركبة الجراج.' : 'Stored vehicle in garage.');
+    },
+    [lang, showToast]
+  );
+
+  const handleSellVehicle = useCallback(
+    (vehId: string) => {
+      const curr = gameRef.current;
+      const veh = curr.ownedVehicles.find((v) => v.id === vehId);
+      if (!veh) return;
+      const val = calculateResaleValue(veh);
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money + val,
+          activeVehicleId: prev.activeVehicleId === vehId ? null : prev.activeVehicleId,
+          ownedVehicles: prev.ownedVehicles.filter((v) => v.id !== vehId),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `بعت المركبة بـ ${val.toLocaleString()} ج.م!` : `Sold vehicle for ${val.toLocaleString()} EGP!`, true);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleRepairVehicle = useCallback(
+    (vehId: string, kind: 'engine' | 'tire' | 'body' | 'all', cost: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => ({
+        ...prev,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
+        ownedVehicles: prev.ownedVehicles.map((v) =>
+          v.id === vehId
+            ? {
+                ...v,
+                engineCond: kind === 'engine' || kind === 'all' ? 100 : v.engineCond,
+                tireCond: kind === 'tire' || kind === 'all' ? 100 : v.tireCond,
+                bodyCond: kind === 'body' || kind === 'all' ? 100 : v.bodyCond,
+              }
+            : v
+        ),
+      }));
+      showToast(lang === 'ar-eg' ? 'تمام! اتصلّحت وبقت فبريكة.' : 'Repaired back to peak condition!');
+    },
+    [lang, showToast]
+  );
+
+  const handlePaintVehicle = useCallback(
+    (vehId: string, hex: string, cost: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('click');
+      setGame((prev) => ({
+        ...prev,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
+        ownedVehicles: prev.ownedVehicles.map((v) => (v.id === vehId ? { ...v, paintHex: hex } : v)),
+      }));
+      showToast(lang === 'ar-eg' ? 'اللون الجديد يجنن!' : 'Fresh paint applied!');
+    },
+    [lang, showToast]
+  );
+
+  const handleWheelChange = useCallback(
+    (vehId: string, wheel: WheelStyle, cost: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('click');
+      setGame((prev) => ({
+        ...prev,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
+        ownedVehicles: prev.ownedVehicles.map((v) => (v.id === vehId ? { ...v, wheelStyle: wheel } : v)),
+      }));
+      showToast(lang === 'ar-eg' ? 'الجنوط الجديدة ركبت!' : 'New wheels installed!');
+    },
+    [lang, showToast]
+  );
+
+  const handleUpgradeVehiclePerf = useCallback(
+    (vehId: string, cost: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => ({
+        ...prev,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
+        ownedVehicles: prev.ownedVehicles.map((v) =>
+          v.id === vehId && v.perfLevel < 3
+            ? { ...v, perfLevel: v.perfLevel + 1 }
+            : v
+        ),
+      }));
+      showToast(lang === 'ar-eg' ? 'الموتور اتظبط والسرعة زادت!' : 'Engine tuned — performance upgraded!');
+    },
+    [lang, showToast]
+  );
+
+  const handleExitVehicle = useCallback(() => {
+    const curr = gameRef.current;
+    if (!curr.activeVehicleId) return;
+    const spot = engineRef.current?.getSafeExitSpot(curr.activeVehicleId);
+    audioRef.current?.playSfx('door');
+    setGame((prev) => ({ ...prev, activeVehicleId: null }));
+    if (spot) {
+      engineRef.current?.teleportPlayer(spot.x, spot.z, curr.playerPos.yaw);
+    }
+    setDriveSpeedKmh(0);
+  }, []);
+
+  // --- Taxi Dispatch Handler ---
+  const handleRequestTaxi = useCallback(
+    (dest: CityLocationDef, fareEgp: number, distanceM: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < fareEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      // Spawn taxi from farthest edge road node
+      const spawnPt = curr.playerPos.z < 0 ? { x: 0, z: WORLD_HALF - 4 } : { x: 0, z: -WORLD_HALF + 4 };
+      const toPlayer = findRoadPath(spawnPt.x, spawnPt.z, curr.playerPos.x, curr.playerPos.z);
+      const toDest = findRoadPath(curr.playerPos.x, curr.playerPos.z, dest.roadStop.x, dest.roadStop.z);
+
+      setTaxiRide({
+        status: 'approaching',
+        destId: dest.id,
+        destNameAr: dest.nameAr,
+        destNameEn: dest.nameEn,
+        destPos: { x: dest.roadStop.x, z: dest.roadStop.z },
+        distanceM,
+        fareEgp,
+      });
+      setGame((prev) => ({
+        ...prev,
+        waypoint: { id: dest.id, x: dest.x, z: dest.z, labelAr: dest.nameAr, labelEn: dest.nameEn },
+      }));
+      engineRef.current?.dispatchTaxi(
+        toPlayer.waypoints.length > 0 ? toPlayer.waypoints : [spawnPt, { x: curr.playerPos.x, z: curr.playerPos.z }],
+        toDest.waypoints.length > 0 ? toDest.waypoints : [{ x: curr.playerPos.x, z: curr.playerPos.z }, dest.roadStop],
+        { x: dest.roadStop.x, z: dest.roadStop.z },
+        fareEgp
+      );
+      audioRef.current?.playSfx('click');
+      setActiveModal('none');
+      showToast(lang === 'ar-eg' ? `التاكسي جاي في الطريق ليك (${fareEgp} ج.م)!` : `Taxi dispatched (${fareEgp} EGP)!`, true);
+    },
+    [lang, showToast]
+  );
+
+  const handleCancelTaxi = useCallback(() => {
+    engineRef.current?.cancelTaxi();
+    setTaxiRide(IDLE_TAXI);
+    showToast(lang === 'ar-eg' ? 'تم إلغاء التاكسي.' : 'Taxi cancelled.');
+  }, [lang, showToast]);
+
+  // --- Clothing & Barber Shop Handlers ---
+  const handleClothingSelectOrBuy = useCallback(
+    (item: ClothingItemDef) => {
+      const curr = gameRef.current;
+      const owned = item.priceEgp === 0 || curr.appearance.ownedClothingIds.includes(item.id);
+      if (!owned && !isMoneyUnlimited(curr) && curr.money < item.priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx(owned ? 'click' : 'coin');
+      setGame((prev) => {
+        const nextApp: PlayerAppearance = {
+          ...prev.appearance,
+          ownedClothingIds: owned ? prev.appearance.ownedClothingIds : [...prev.appearance.ownedClothingIds, item.id],
+        };
+        if (item.slot === 'shirt' && item.color) nextApp.shirtColor = item.color;
+        if (item.slot === 'pants' && item.color) nextApp.pantsColor = item.color;
+        if (item.slot === 'shoes' && item.color) nextApp.shoesColor = item.color;
+        if (item.slot === 'jacket') nextApp.jacketColor = item.id === 'jacket_none' ? null : item.color ?? null;
+        if (item.slot === 'outfit' && item.outfitType) nextApp.outfit = item.outfitType;
+        const nextState = {
+          ...prev,
+          money: owned || isMoneyUnlimited(prev) ? prev.money : prev.money - item.priceEgp,
+          appearance: nextApp,
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `نعيماً اللوك الجديد (${item.nameAr})!` : `Equipped ${item.nameEn}!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleSelectHair = useCallback(
+    (style: HairStyleId, cost: number) => {
+      const curr = gameRef.current;
+      if (cost > 0 && !isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx(cost > 0 ? 'coin' : 'click');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          money: cost > 0 && !isMoneyUnlimited(prev) ? prev.money - cost : prev.money,
+          appearance: {
+            ...prev.appearance,
+            hairStyle: style,
+            ownedHairIds: prev.appearance.ownedHairIds.includes(style)
+              ? prev.appearance.ownedHairIds
+              : [...prev.appearance.ownedHairIds, style],
+          },
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? 'نعيماً يا معلم!' : 'Looking sharp!');
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleSelectBeard = useCallback(
+    (style: BeardStyleId, cost: number) => {
+      const curr = gameRef.current;
+      if (cost > 0 && !isMoneyUnlimited(curr) && curr.money < cost) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx(cost > 0 ? 'coin' : 'click');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          money: cost > 0 && !isMoneyUnlimited(prev) ? prev.money - cost : prev.money,
+          appearance: {
+            ...prev.appearance,
+            beardStyle: style,
+            ownedBeardIds: prev.appearance.ownedBeardIds.includes(style)
+              ? prev.appearance.ownedBeardIds
+              : [...prev.appearance.ownedBeardIds, style],
+          },
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? 'نعيماً يا أسطى!' : 'Fresh trim!');
+    },
+    [lang, saveToDisk, showToast]
   );
 
   // Toggle placed furniture in 3D home/workshop
@@ -924,7 +1587,7 @@ export default function App() {
     const curr = gameRef.current;
     if (curr.workshopLevel >= 3) return;
     const cost = curr.workshopLevel * 450;
-    if (curr.mode !== 'sandbox' && curr.money < cost) {
+    if (!isMoneyUnlimited(curr) && curr.money < cost) {
       audioRef.current?.playSfx('error');
       return showToast(t(curr.settings.language, 'notEnoughMoney'));
     }
@@ -934,7 +1597,7 @@ export default function App() {
     setGame((prev) => {
       const nextState: GameState = {
         ...prev,
-        money: prev.mode === 'sandbox' ? prev.money : prev.money - cost,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money - cost,
         workshopLevel: nextLevel,
       };
       saveToDisk(nextState, true);
@@ -955,7 +1618,7 @@ export default function App() {
     );
   }, [lang, saveToDisk, showToast, pushNotification]);
 
-  // Complete job & pay out reward (with workshop level bonus)!
+  // Complete job, pay reward & spawn a fresh non-repeating procedural repair job!
   const handleCompleteJob = useCallback(() => {
     const curr = gameRef.current;
     const job = curr.jobs.find((j) => j.id === curr.activeJobId);
@@ -966,14 +1629,24 @@ export default function App() {
     audioRef.current?.playSfx('success');
 
     setGame((prev) => {
-      const nextJobs = prev.jobs.map((j) => (j.id === prev.activeJobId ? { ...j, completed: true } : j));
+      const nextHistory = job?.hash && !prev.jobHistoryHashes.includes(job.hash)
+        ? [...prev.jobHistoryHashes, job.hash]
+        : [...prev.jobHistoryHashes];
+      let nextJobs = prev.jobs.map((j) => (j.id === prev.activeJobId ? { ...j, completed: true } : j));
+      const pendingCount = nextJobs.filter((j) => !j.completed).length;
+      if (pendingCount < 2) {
+        const freshJob = generateProceduralJob(nextHistory, prev.jobsCompleted + 10);
+        if (freshJob.hash) nextHistory.push(freshJob.hash);
+        nextJobs = [...nextJobs, freshJob];
+      }
       const nextActive = nextJobs.find((j) => !j.completed)?.id ?? prev.activeJobId;
       const nextState: GameState = {
         ...prev,
-        money: prev.mode === 'sandbox' ? prev.money : prev.money + reward,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money + reward,
         reputation: prev.reputation + repGain,
         jobsCompleted: prev.jobsCompleted + 1,
         jobs: nextJobs,
+        jobHistoryHashes: nextHistory,
         activeJobId: nextActive,
         radioRepair: createInitialRadioRepairState(),
       };
@@ -984,8 +1657,8 @@ export default function App() {
     setActiveModal('none');
     showToast(
       lang === 'ar-eg'
-        ? `مبروك يا معلم! قبضت ${reward} ج.م وزادت سمعتك!`
-        : `Job complete! Earned ${reward} EGP & +${repGain} reputation!`,
+        ? `مبروك يا معلم! قبضت ${reward} ج.م وزبون جديد بعتلك جهاز!`
+        : `Job complete! Earned ${reward} EGP & a new repair order arrived!`,
       true
     );
     pushNotification('تم التسليم!', 'Job Delivered', `قبضت ${reward} ج.م من الزبون.`, `Collected ${reward} EGP from customer.`, 'repair');
@@ -1058,6 +1731,27 @@ export default function App() {
           muted={game.settings.muted}
           interactPrompt={activeModal === 'none' ? interactPrompt : null}
           showTouchJoystick={showTouchJoystick}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          isDriving={Boolean(game.activeVehicleId)}
+          drivingSpeedKmh={driveSpeedKmh}
+          activeVehicleName={(() => {
+            const v = game.ownedVehicles.find((x) => x.id === game.activeVehicleId);
+            const cat = v ? VEHICLE_BY_ID[v.catalogId] : null;
+            return cat ? (isRtl ? `${cat.brandAr} ${cat.modelAr}` : `${cat.brandEn} ${cat.modelEn}`) : undefined;
+          })()}
+          taxiRide={taxiRide}
+          waypoint={game.waypoint}
+          waypointDistanceM={
+            game.waypoint ? Math.hypot(game.waypoint.x - game.playerPos.x, game.waypoint.z - game.playerPos.z) : null
+          }
+          onExitVehicle={handleExitVehicle}
+          onBoardTaxi={() => engineRef.current?.boardTaxi()}
+          onCancelTaxi={handleCancelTaxi}
+          onOpenMap={() => {
+            audioRef.current?.playSfx('click');
+            setMapInitialTab('map');
+            setActiveModal('map_taxi');
+          }}
           onJoystickMove={(x, y) => engineRef.current?.setJoystick(x, y)}
           onInteract={() => engineRef.current?.triggerNearestInteraction()}
           onOpenCoffee={() => {
@@ -1104,6 +1798,12 @@ export default function App() {
           onSelectTool={(tool) => {
             audioRef.current?.playSfx('click');
             setActiveTool(tool);
+            const tutId = mapToolToTutorialId(tool);
+            if (tutId && !game.completedTutorials.includes(tutId)) {
+              setTutorialToolId(tutId);
+              setTutorialReturnModal('workbench');
+              setActiveModal('tutorials');
+            }
           }}
           onRotateLeft={() => engineRef.current?.rotateWorkbenchRadio(-0.45)}
           onRotateRight={() => engineRef.current?.rotateWorkbenchRadio(0.45)}
@@ -1113,6 +1813,11 @@ export default function App() {
           }}
           onTestPower={handleTestPower}
           onCompleteJob={handleCompleteJob}
+          onOpenTutorial={(toolId) => {
+            setTutorialToolId(toolId);
+            setTutorialReturnModal('workbench');
+            setActiveModal('tutorials');
+          }}
           onExit={() => setActiveModal('none')}
         />
       )}
@@ -1123,6 +1828,7 @@ export default function App() {
           lang={lang}
           mode={game.mode}
           money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
           onBuyDrink={(d) => handlePurchase(d, 1)}
           onClose={() => setActiveModal('none')}
         />
@@ -1133,6 +1839,7 @@ export default function App() {
           lang={lang}
           mode={game.mode}
           money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
           ownedFurnitureIds={game.placedFurniture.map((f) => f.itemId)}
           onBuy={handlePurchase}
           onClose={() => setActiveModal('none')}
@@ -1147,6 +1854,20 @@ export default function App() {
           onConsumeItem={handleConsumeItem}
           onRepairTool={handleRepairTool}
           onToggleFurniture={handleToggleFurniture}
+          onDiscardSpoiled={(id) => handleDiscardSpoiled('inventory', id)}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'fridge_storage' && (
+        <FridgeStorageModal
+          lang={lang}
+          inventory={game.inventory}
+          fridgeStorage={game.fridgeStorage}
+          onMoveToFridge={handleMoveToFridge}
+          onMoveToInventory={handleMoveToInventory}
+          onDiscardSpoiled={handleDiscardSpoiled}
+          onOpenKitchen={() => setActiveModal('kitchen')}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -1158,6 +1879,108 @@ export default function App() {
           onCookAndEat={handleCookAndEat}
           onOpenStore={() => setActiveModal('store')}
           onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'clothing' && (
+        <ClothingStoreModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          appearance={game.appearance}
+          onSelectOrBuy={handleClothingSelectOrBuy}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'barber' && (
+        <BarbershopModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          appearance={game.appearance}
+          onSelectHair={handleSelectHair}
+          onSelectBeard={handleSelectBeard}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'restaurant' && (
+        <RestaurantModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          onBuyMeal={(item) => handlePurchase(item, 1)}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'vehicles_app' && (
+        <VehiclesAppModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          ownedVehicles={game.ownedVehicles}
+          onBuyVehicle={handleBuyVehicle}
+          onRetrieveVehicle={handleRetrieveVehicle}
+          onStoreInGarage={handleStoreInGarage}
+          onOpenGarage={(id) => {
+            setGarageVehicleId(id);
+            setActiveModal('garage');
+          }}
+          onSellVehicle={handleSellVehicle}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'garage' && (
+        <GarageModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          ownedVehicles={game.ownedVehicles}
+          selectedVehicleId={garageVehicleId}
+          onSelectVehicle={(id) => setGarageVehicleId(id)}
+          onRepairVehicle={handleRepairVehicle}
+          onPaintVehicle={handlePaintVehicle}
+          onWheelChange={handleWheelChange}
+          onUpgradePerf={handleUpgradeVehiclePerf}
+          onSellVehicle={handleSellVehicle}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'map_taxi' && (
+        <CityMapModal
+          lang={lang}
+          mode={isMoneyUnlimited(game) ? 'sandbox' : 'career'}
+          money={game.money}
+          playerPos={{ x: game.playerPos.x, z: game.playerPos.z }}
+          ownedVehicles={game.ownedVehicles}
+          waypoint={game.waypoint}
+          taxiRide={taxiRide}
+          initialTab={mapInitialTab}
+          onSetWaypoint={(wp) => setGame((p) => ({ ...p, waypoint: wp }))}
+          onRequestTaxi={handleRequestTaxi}
+          onCancelTaxi={handleCancelTaxi}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'tutorials' && (
+        <ToolTutorialModal
+          lang={lang}
+          initialToolId={tutorialToolId}
+          completedTutorials={game.completedTutorials}
+          onComplete={(id) => {
+            setGame((prev) => {
+              if (prev.completedTutorials.includes(id)) return prev;
+              const nextState = { ...prev, completedTutorials: [...prev.completedTutorials, id] };
+              saveToDisk(nextState, true);
+              return nextState;
+            });
+          }}
+          onClose={() => setActiveModal(tutorialReturnModal)}
         />
       )}
 
@@ -1174,6 +1997,7 @@ export default function App() {
           jobs={game.jobs}
           activeJobId={game.activeJobId}
           workshopLevel={game.workshopLevel}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
           onUpgradeWorkshop={handleUpgradeWorkshop}
           onSelectJob={(jobId) => {
             setGame((p) => ({ ...p, activeJobId: jobId, radioRepair: createInitialRadioRepairState() }));
@@ -1182,6 +2006,16 @@ export default function App() {
           }}
           onOpenStore={() => setActiveModal('store')}
           onOpenInventory={() => setActiveModal('inventory')}
+          onOpenVehicles={() => setActiveModal('vehicles_app')}
+          onOpenMapTaxi={() => {
+            setMapInitialTab('taxi');
+            setActiveModal('map_taxi');
+          }}
+          onOpenTutorials={() => {
+            setTutorialToolId(undefined);
+            setTutorialReturnModal('phone');
+            setActiveModal('tutorials');
+          }}
           onOpenSettings={() => setActiveModal('settings')}
           onClose={() => setActiveModal('none')}
         />
@@ -1189,6 +2023,7 @@ export default function App() {
 
       {activeModal === 'settings' && (
         <SettingsModal
+          mode={game.mode}
           settings={game.settings}
           onChange={(next) => setGame((p) => ({ ...p, settings: next }))}
           onResetSave={() => {

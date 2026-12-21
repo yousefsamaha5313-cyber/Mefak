@@ -24,8 +24,14 @@ export function KitchenModal({
   const [step, setStep] = useState<'fridge' | 'prep' | 'cook' | 'serve'>('fridge');
   const [cookPct, setCookPct] = useState(0);
 
-  const getQty = (id: string) => inventory.find((i) => i.id === id)?.quantity ?? 0;
-  const hasAll = (rec: RecipeDef) => rec.ingredients.every((ing) => getQty(ing.itemId) >= ing.qty);
+  const getItem = (id: string) => inventory.find((i) => i.id === id);
+  const isSpoiled = (id: string) => Boolean(getItem(id)?.spoiled);
+  const getFreshQty = (id: string) => {
+    const it = getItem(id);
+    if (!it || it.spoiled) return 0;
+    return it.quantity;
+  };
+  const hasAll = (rec: RecipeDef) => rec.ingredients.every((ing) => getFreshQty(ing.itemId) >= ing.qty);
 
   useEffect(() => {
     if (step !== 'cook') return;
@@ -119,18 +125,19 @@ export function KitchenModal({
                       </p>
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {rec.ingredients.map((ing) => {
-                          const have = getQty(ing.itemId);
+                          const have = getFreshQty(ing.itemId);
+                          const bad = isSpoiled(ing.itemId);
                           const def = ALL_ITEMS_BY_ID[ing.itemId];
                           return (
                             <span
                               key={ing.itemId}
                               className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
-                                have >= ing.qty
+                                have >= ing.qty && !bad
                                   ? 'bg-[#14532d]/80 text-[#bbf7d0]'
                                   : 'bg-[#7f1d1d]/80 text-[#fecaca]'
                               }`}
                             >
-                              {isRtl ? def?.nameAr : def?.nameEn} ({have}/{ing.qty})
+                              {isRtl ? def?.nameAr : def?.nameEn} ({have}/{ing.qty}){bad ? (isRtl ? ' · باظ!' : ' · Spoiled!') : ''}
                             </span>
                           );
                         })}

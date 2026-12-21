@@ -1,6 +1,26 @@
 import * as THREE from 'three';
 import { DoorStates, InteractionPrompt, LightStates, PlacedFurniture, WeatherType } from '../types';
 import { ProceduralTextures } from './textures';
+import {
+  buildCoffeeShop,
+  buildEgyptianBuilding,
+  buildRooftopDetails,
+  buildWindowBay,
+  createArchSharedMats,
+} from './assets/buildings';
+import { ArticulatedHumanRig, createHumanModel, HumanPose } from './assets/humanModel';
+import { buildDatePalm, buildFoulCart, buildMotorbike, buildSedanCar, buildTokTok } from './assets/vehicles';
+import {
+  buildBathroomVanity,
+  buildBed,
+  buildDiningTable,
+  buildGasStove,
+  buildKitchenCounter,
+  buildRefrigerator,
+  buildSofa,
+  buildWorkshopBench,
+  createHomeFurnitureMats,
+} from './assets/furniture';
 
 export interface ColliderBox {
   minX: number;
@@ -17,23 +37,27 @@ export interface InteractiveSpot {
 }
 
 export interface NpcActor {
-  group: THREE.Group;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  rig: ArticulatedHumanRig;
+  pose: HumanPose;
   baseX: number;
   zMin: number;
   zMax: number;
   dir: number;
   speed: number;
   phase: number;
+  stationary: boolean;
 }
 
 export interface TrafficVehicle {
   group: THREE.Group;
-  zMin: number;
-  zMax: number;
+  axis: 'z' | 'x';
+  posMin: number;
+  posMax: number;
   speed: number;
+  baseSpeed: number;
   dir: number;
+  halfW: number;
+  halfD: number;
 }
 
 export interface WorldHandles {
@@ -60,13 +84,15 @@ export interface WorldHandles {
   vehicles: TrafficVehicle[];
   rainPoints: THREE.Points;
   benchRadioMount: THREE.Group;
+  waypointBeacon: THREE.Group;
+  asphaltMat: THREE.MeshStandardMaterial;
   sunLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   applyLights: (lights: LightStates) => void;
   applyDoors: (doors: DoorStates, dt: number) => void;
   applyFurniture: (placed: PlacedFurniture[]) => void;
   applyTimeAndWeather: (hour: number, minute: number, weather: WeatherType, dt: number, scene: THREE.Scene) => void;
-  updateLivingWorld: (dt: number, elapsed: number) => void;
+  updateLivingWorld: (dt: number, elapsed: number, blockedRects?: ColliderBox[]) => void;
 }
 
 export function buildEgyptianWorld(
@@ -82,13 +108,11 @@ export function buildEgyptianWorld(
   const npcs: NpcActor[] = [];
   const vehicles: TrafficVehicle[] = [];
 
+  const archMats = createArchSharedMats(textures);
+  const furnMats = createHomeFurnitureMats(textures);
+
   const addCollider = (cx: number, cz: number, w: number, d: number) => {
-    colliders.push({
-      minX: cx - w / 2,
-      maxX: cx + w / 2,
-      minZ: cz - d / 2,
-      maxZ: cz + d / 2,
-    });
+    colliders.push({ minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 });
   };
 
   const addBox = (
@@ -118,7 +142,7 @@ export function buildEgyptianWorld(
         map: textures.contactShadow,
         transparent: true,
         depthWrite: false,
-        opacity: 0.45,
+        opacity: 0.48,
       })
     );
     plane.rotation.x = -Math.PI / 2;
@@ -126,202 +150,676 @@ export function buildEgyptianWorld(
     worldGroup.add(plane);
   };
 
-  // Shared Materials
-  const asphaltMat = new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.9, metalness: 0.05 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ map: textures.sidewalk, roughness: 0.88, metalness: 0.02 });
-  const ochreMat = new THREE.MeshStandardMaterial({ map: textures.plasterOchre, roughness: 0.85, metalness: 0.02 });
-  const warmMat = new THREE.MeshStandardMaterial({ map: textures.plasterWarm, roughness: 0.84, metalness: 0.02 });
-  const tealMat = new THREE.MeshStandardMaterial({ map: textures.plasterTeal, roughness: 0.82, metalness: 0.04 });
-  const terraMat = new THREE.MeshStandardMaterial({ map: textures.plasterTerracotta, roughness: 0.85, metalness: 0.02 });
-  const walnutMat = new THREE.MeshStandardMaterial({ map: textures.walnutWood, roughness: 0.55, metalness: 0.06 });
-  const benchMat = new THREE.MeshStandardMaterial({ map: textures.workbenchWood, roughness: 0.52, metalness: 0.05 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x262a33, roughness: 0.42, metalness: 0.82 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.12 });
-  const innerWallMat = new THREE.MeshStandardMaterial({ color: 0xe7dec8, roughness: 0.9, metalness: 0.0 });
-  const wsWallMat = new THREE.MeshStandardMaterial({ color: 0xc2c8cc, roughness: 0.86, metalness: 0.05 });
+  // Shared PBR Plasters with Normal & Roughness maps (zero flat colors!)
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    map: textures.asphalt,
+    normalMap: textures.asphaltNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures.asphaltRough,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    map: textures.sidewalk,
+    normalMap: textures.sidewalkNormal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const ochreMat = new THREE.MeshStandardMaterial({
+    map: textures.plasterOchre,
+    normalMap: textures.plasterNormal,
+    roughnessMap: textures.plasterRough,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const warmMat = new THREE.MeshStandardMaterial({
+    map: textures.plasterWarm,
+    normalMap: textures.plasterNormal,
+    roughnessMap: textures.plasterRough,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const tealMat = new THREE.MeshStandardMaterial({
+    map: textures.plasterTeal,
+    normalMap: textures.plasterNormal,
+    roughnessMap: textures.plasterRough,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const terraMat = new THREE.MeshStandardMaterial({
+    map: textures.plasterTerracotta,
+    normalMap: textures.plasterNormal,
+    roughnessMap: textures.plasterRough,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+  const curbMat = new THREE.MeshStandardMaterial({ map: textures.curbStripe, roughness: 0.85 });
+  const innerWallMat = new THREE.MeshStandardMaterial({
+    map: textures.plasterWarm,
+    color: 0xf4ead8,
+    normalMap: textures.plasterNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.9,
+  });
+  const wsWallMat = new THREE.MeshStandardMaterial({
+    map: textures.sidewalk,
+    color: 0xbac0c4,
+    normalMap: textures.sidewalkNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.86,
+  });
 
   // =========================================================================
-  // 1. GROUND & EGYPTIAN STREET (شارع شعبي مصري)
+  // 0. ATMOSPHERIC SKY DOME (Scattering + moving procedural clouds + night stars)
   // =========================================================================
-  // Huge sand/urban base plane so outdoor world never ends in a void
+  const skyUniforms = {
+    uTopColor: { value: new THREE.Color(0x2f6ba8) },
+    uHorizonColor: { value: new THREE.Color(0xdccbb4) },
+    uSunDir: { value: new THREE.Vector3(0.4, 0.55, 0.3).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff1c4) },
+    uTime: { value: 0 },
+    uCloudCover: { value: 0.38 },
+    uNightAmount: { value: 0.0 },
+  };
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(160, 28, 18),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: skyUniforms,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uTime;
+        uniform float uCloudCover;
+        uniform float uNightAmount;
+        varying vec3 vWorldDir;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.03;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y, 0.0, 1.0);
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.56));
+          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+          col += uSunColor * pow(sunDot, 26.0) * 0.42;
+          col += uSunColor * pow(sunDot, 220.0) * 0.92;
+
+          // Moving soft procedural clouds above horizon
+          if (dir.y > 0.04) {
+            vec2 cuv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.012, uTime * 0.005);
+            float c = fbm(cuv);
+            float mask = smoothstep(0.66 - uCloudCover * 0.34, 0.85, c) * smoothstep(0.04, 0.24, dir.y);
+            vec3 cloudCol = mix(vec3(0.96, 0.94, 0.91), uSunColor * 1.08, pow(sunDot, 4.0) * 0.55);
+            cloudCol = mix(cloudCol, vec3(0.18, 0.23, 0.34), uNightAmount * 0.78);
+            col = mix(col, cloudCol, mask * 0.78);
+          }
+
+          // Subtle twinkling night stars
+          if (uNightAmount > 0.1 && dir.y > 0.12) {
+            vec2 suv = floor(dir.xz / dir.y * 130.0);
+            float s = hash(suv);
+            if (s > 0.9965) {
+              float tw = 0.65 + 0.35 * sin(uTime * 3.0 + s * 100.0);
+              col += vec3(0.9, 0.94, 1.0) * tw * uNightAmount * smoothstep(0.12, 0.4, dir.y);
+            }
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    })
+  );
+  worldGroup.add(skyDome);
+
+  // =========================================================================
+  // 1. REALISTIC EGYPTIAN STREET (Asphalt, striped curbs, crosswalks, cables, lamps)
+  // =========================================================================
   const outerGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(180, 180),
-    new THREE.MeshStandardMaterial({ color: 0x9c8b70, roughness: 0.95 })
+    new THREE.PlaneGeometry(240, 240),
+    new THREE.MeshStandardMaterial({ map: textures.sidewalk, color: 0xa29176, roughness: 0.96 })
   );
   outerGround.rotation.x = -Math.PI / 2;
-  outerGround.position.y = -0.04;
+  outerGround.position.y = -0.05;
   outerGround.receiveShadow = true;
   worldGroup.add(outerGround);
 
-  // Main street asphalt running along Z (X from -4 to +4)
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(8, 92), asphaltMat);
+  // Weathered asphalt Main Avenue running along Z
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 108), asphaltMat);
   road.rotation.x = -Math.PI / 2;
   road.position.set(0, 0, 0);
   road.receiveShadow = true;
   worldGroup.add(road);
 
-  // East & West sidewalks
-  addBox(3.4, 0.16, 92, -5.7, 0, 0, sidewalkMat, false, false);
-  addBox(3.4, 0.16, 92, 5.7, 0, 0, sidewalkMat, false, false);
+  // North Cross Street (Z = -22) & South Cross Street (Z = +22) with real intersections!
+  [-22, 22].forEach((cz) => {
+    const cross = new THREE.Mesh(new THREE.PlaneGeometry(92, 8.2), asphaltMat);
+    cross.rotation.x = -Math.PI / 2;
+    cross.position.set(0, 0.004, cz);
+    cross.receiveShadow = true;
+    worldGroup.add(cross);
+  });
 
-  // Distant Egyptian skyline blocks (atmospheric silhouette background)
-  const skylineColors = [0xc9a26d, 0xb88b63, 0x8ea0a4, 0xa87654];
-  for (let i = 0; i < 18; i++) {
-    const angle = (i / 18) * Math.PI * 2;
-    const dist = 42 + (i % 3) * 7;
-    const h = 11 + (i % 4) * 4.5;
-    const b = new THREE.Mesh(
-      new THREE.BoxGeometry(8 + (i % 3) * 3, h, 8),
-      new THREE.MeshStandardMaterial({ color: skylineColors[i % skylineColors.length], roughness: 0.9 })
-    );
-    b.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
-    worldGroup.add(b);
+  // Dashed lane divider along cross streets
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xd6d3cb, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1 });
+  for (let x = -38; x <= 38; x += 4.8) {
+    if (Math.abs(x) < 5.5) continue;
+    [-22, 22].forEach((cz) => {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.16), stripeMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(x, 0.016, cz);
+      worldGroup.add(dash);
+    });
   }
 
-  // Iconic distant mosque minaret silhouette
-  const minaret = new THREE.Group();
-  minaret.add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 14, 2.6), ochreMat));
-  const minMid = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 6, 8), warmMat);
-  minMid.position.y = 10;
-  const minDome = new THREE.Mesh(new THREE.ConeGeometry(1.0, 3.8, 8), tealMat);
-  minDome.position.y = 14.8;
-  minaret.add(minMid, minDome);
-  minaret.position.set(22, 7, -38);
-  worldGroup.add(minaret);
+  // Zebra crosswalk stripes near the Ahwa / Grocery crossing & both intersections
+  [1.2, -17.5, 17.5].forEach((cz) => {
+    for (let s = -3.0; s <= 3.0; s += 1.0) {
+      const st = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 2.2), stripeMat);
+      st.rotation.x = -Math.PI / 2;
+      st.position.set(s, 0.016, cz);
+      worldGroup.add(st);
+    }
+  });
+  // Cast-iron manhole covers on road
+  [[-1.1, -6], [1.2, 9], [-12, -22], [14, 22]].forEach(([mx, mz]) => {
+    const mh = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.03, 14), archMats.rustMetalMat);
+    mh.position.set(mx, 0.008, mz);
+    worldGroup.add(mh);
+  });
 
-  // Street lamps along sidewalks
-  const lampPositions = [
-    [-4.3, -12], [-4.3, 4], [-4.3, 20],
-    [4.3, -12], [4.3, 4], [4.3, 20],
+  // East & West raised concrete sidewalks (split cleanly at cross streets Z = -22 and Z = +22)
+  const swSegments: [number, number][] = [[-36.5, 11], [0, 35.6], [36.5, 11]];
+  swSegments.forEach(([sz, sLen]) => {
+    addBox(3.4, 0.16, sLen, -5.8, 0, sz, sidewalkMat, false, false);
+    addBox(3.4, 0.16, sLen, 5.8, 0, sz, sidewalkMat, false, false);
+    const cW = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.17, sLen), curbMat);
+    cW.position.set(-4.06, 0.085, sz);
+    const cE = cW.clone();
+    cE.position.x = 4.06;
+    worldGroup.add(cW, cE);
+  });
+  // Sidewalks lining North & South cross streets
+  [-27.8, -16.2, 16.2, 27.8].forEach((sz) => {
+    addBox(36, 0.16, 2.8, -25.5, 0, sz, sidewalkMat, false, false);
+    addBox(36, 0.16, 2.8, 25.5, 0, sz, sidewalkMat, false, false);
+  });
+
+  // Instanced metal street bollards along sidewalks for crisp repetition without extra draw calls
+  const bollardGeo = new THREE.CylinderGeometry(0.065, 0.075, 0.72, 10);
+  const bollardPositions: [number, number][] = [];
+  for (let bz = -20; bz <= 20; bz += 8) {
+    bollardPositions.push([-4.28, bz], [4.28, bz]);
+  }
+  const bollards = new THREE.InstancedMesh(bollardGeo, archMats.darkMetalMat, bollardPositions.length);
+  const dummy = new THREE.Object3D();
+  bollardPositions.forEach(([bx, bz], i) => {
+    dummy.position.set(bx, 0.52, bz);
+    dummy.updateMatrix();
+    bollards.setMatrixAt(i, dummy.matrix);
+  });
+  bollards.instanceMatrix.needsUpdate = true;
+  bollards.computeBoundingSphere();
+  worldGroup.add(bollards);
+
+  // Street lamps with curved gooseneck arms & brass lantern heads
+  const lampPositions: [number, number][] = [
+    [-4.3, -14], [-4.3, 2], [-4.3, 18],
+    [4.3, -14], [4.3, 2], [4.3, 18],
   ];
   lampPositions.forEach(([lx, lz]) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 5.2, 8), darkMetalMat);
-    pole.position.set(lx, 2.6, lz);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.08, 0.08), darkMetalMat);
-    arm.position.set(lx > 0 ? lx - 0.35 : lx + 0.35, 5.15, lz);
+    const dir = lx > 0 ? -1 : 1;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.65, 10), archMats.darkMetalMat);
+    base.position.set(lx, 0.48, lz);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.095, 5.2, 10), archMats.darkMetalMat);
+    pole.position.set(lx, 2.75, lz);
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(lx, 5.2, lz),
+      new THREE.Vector3(lx + dir * 0.45, 5.55, lz),
+      new THREE.Vector3(lx + dir * 0.95, 5.38, lz),
+    ]);
+    const arm = new THREE.Mesh(new THREE.TubeGeometry(armCurve, 10, 0.04, 6, false), archMats.darkMetalMat);
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.14, 10), archMats.darkMetalMat);
+    hood.position.set(lx + dir * 0.95, 5.32, lz);
     const bulb = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 10, 10),
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xf5a623, emissiveIntensity: 0.25 })
+      new THREE.SphereGeometry(0.14, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xf5a623, emissiveIntensity: 0.35 })
     );
-    bulb.position.set(lx > 0 ? lx - 0.72 : lx + 0.72, 5.0, lz);
+    bulb.position.set(lx + dir * 0.95, 5.18, lz);
     windowGlowMeshes.push(bulb);
-    worldGroup.add(pole, arm, bulb);
+    worldGroup.add(base, pole, arm, hood, bulb);
 
     if (streetLamps.length < 3) {
-      const pl = new THREE.PointLight(0xffb84d, 0, 16, 1.7);
-      pl.position.set(bulb.position.x, 4.7, lz);
+      const pl = new THREE.PointLight(0xffb84d, 0, 18, 1.6);
+      pl.position.set(bulb.position.x, 4.9, lz);
       worldGroup.add(pl);
       streetLamps.push(pl);
     }
   });
 
-  // Palm trees for authentic Egyptian street skyline
-  const addPalmTree = (x: number, z: number) => {
-    const palm = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 6.2, 8), new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.92 }));
-    trunk.position.y = 3.1;
-    palm.add(trunk);
-    const frondMat = new THREE.MeshStandardMaterial({ color: 0x3b6e35, roughness: 0.8 });
-    for (let i = 0; i < 7; i++) {
-      const f = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.09, 2.9), frondMat);
-      const a = (i / 7) * Math.PI * 2;
-      f.position.set(Math.sin(a) * 1.15, 6.0, Math.cos(a) * 1.15);
-      f.rotation.y = a;
-      f.rotation.x = 0.42;
-      palm.add(f);
+  // Overhead sagging power cables & festive Egyptian festival bulbs (InstancedMesh!)
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.95 });
+  const bulbPositions: THREE.Vector3[] = [];
+  [-11, -3, 5, 13].forEach((sz) => {
+    const cablePts = [
+      new THREE.Vector3(-7.4, 6.4, sz),
+      new THREE.Vector3(-3.0, 5.65, sz),
+      new THREE.Vector3(0.0, 5.42, sz),
+      new THREE.Vector3(3.0, 5.65, sz),
+      new THREE.Vector3(7.4, 6.4, sz),
+    ];
+    const curve = new THREE.CatmullRomCurve3(cablePts);
+    const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.022, 5, false), archMats.darkMetalMat);
+    worldGroup.add(cable);
+    for (let i = 1; i <= 7; i++) {
+      bulbPositions.push(curve.getPoint(i / 8).add(new THREE.Vector3(0, -0.09, 0)));
     }
-    palm.position.set(x, 0, z);
-    worldGroup.add(palm);
-  };
-  addPalmTree(-8.2, -16);
-  addPalmTree(8.5, 16.5);
-  addPalmTree(-9.0, 22);
+  });
+  const bulbsInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.085, 8, 8), bulbMat, bulbPositions.length);
+  bulbPositions.forEach((p, idx) => {
+    dummy.position.copy(p);
+    dummy.updateMatrix();
+    bulbsInst.setMatrixAt(idx, dummy.matrix);
+  });
+  bulbsInst.instanceMatrix.needsUpdate = true;
+  bulbsInst.computeBoundingSphere();
+  worldGroup.add(bulbsInst);
 
-  // Neighboring Egyptian Apartment Buildings (West & East street walls)
-  const addApartmentFacade = (x: number, z: number, w: number, h: number, d: number, mat: THREE.Material) => {
-    addBox(w, h, d, x, 0, z, mat, true, true);
-    const faceX = x < 0 ? x + w / 2 + 0.05 : x - w / 2 - 0.05;
-    for (let floor = 1; floor < Math.floor(h / 3.4); floor++) {
-      const wy = floor * 3.4 + 1.4;
-      for (let dz = -d * 0.3; dz <= d * 0.3 + 0.1; dz += d * 0.3) {
-        const winMat = new THREE.MeshStandardMaterial({
-          color: 0x1e293b,
-          emissive: 0xf5a623,
-          emissiveIntensity: 0.08,
-          roughness: 0.3,
-        });
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.35, 1.1), winMat);
-        win.position.set(faceX, wy, z + dz);
-        windowGlowMeshes.push(win);
-        worldGroup.add(win);
+  // Realistic arching Egyptian Date Palm Trees
+  worldGroup.add(buildDatePalm(textures, 7.2, 1).translateX(-8.2).translateZ(-15.5));
+  worldGroup.add(buildDatePalm(textures, 6.6, 2).translateX(8.4).translateZ(16.2));
+  worldGroup.add(buildDatePalm(textures, 7.6, 3).translateX(-9.0).translateZ(21.5));
 
-        // Classic Egyptian balcony railing
-        const balc = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.14, 1.6), sidewalkMat);
-        balc.position.set(faceX + (x < 0 ? 0.3 : -0.3), wy - 0.72, z + dz);
-        worldGroup.add(balc);
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.65, 1.6), darkMetalMat);
-        rail.position.set(faceX + (x < 0 ? 0.65 : -0.65), wy - 0.35, z + dz);
-        worldGroup.add(rail);
-      }
-    }
-  };
-
-  addApartmentFacade(-13.5, -18, 12, 13.5, 11, ochreMat);
-  addApartmentFacade(-13.5, 18, 12, 12.0, 12, terraMat);
-  addApartmentFacade(13.5, -18, 12, 14.0, 11, warmMat);
-  addApartmentFacade(13.5, 18, 12, 12.5, 11, tealMat);
+  // Distant Cairo skyline silhouette buildings + multi-tiered mosque minaret
+  const skylineMats = [ochreMat, terraMat, warmMat, tealMat];
+  for (let i = 0; i < 16; i++) {
+    const angle = (i / 16) * Math.PI * 2;
+    const dist = 46 + (i % 3) * 8;
+    const h = 13 + (i % 4) * 5;
+    const w = 9 + (i % 3) * 3;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 9), skylineMats[i % skylineMats.length]);
+    b.position.set(Math.cos(angle) * dist, h / 2, Math.sin(angle) * dist);
+    worldGroup.add(b);
+  }
+  const minaret = new THREE.Group();
+  const minBase = new THREE.Mesh(new THREE.BoxGeometry(3.0, 14, 3.0), ochreMat);
+  minBase.position.y = 7;
+  const minBalc = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.4, 0.9, 10), archMats.concreteMat);
+  minBalc.position.y = 14.3;
+  const minMid = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.32, 7.5, 10), warmMat);
+  minMid.position.y = 18.2;
+  const minDome = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), tealMat);
+  minDome.position.y = 22.3;
+  const minSpire = new THREE.Mesh(new THREE.ConeGeometry(0.32, 2.8, 8), archMats.brassMat);
+  minSpire.position.y = 24.4;
+  minaret.add(minBase, minBalc, minMid, minDome, minSpire);
+  minaret.position.set(24, 0, -40);
+  worldGroup.add(minaret);
 
   // =========================================================================
-  // 2. WEST SIDE — PLAYER HOME (X: -15.5 to -7.4, Z: -10 to +0.5)
+  // 2. RESTORED & EXPANDED EGYPTIAN CITY BLOCKS, SHOPS, GARAGE & DEALERSHIP
+  // =========================================================================
+  // Helper to paint crisp Arabic shop signs on canvas textures
+  const makeShopSignTex = (title: string, sub: string, bg: string, fg: string) => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 140;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+    ctx.fillStyle = fg;
+    ctx.font = 'bold 54px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 256, 56);
+    ctx.font = '600 24px sans-serif';
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillText(sub, 256, 104);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  // --- OUTER RESIDENTIAL APARTMENT BUILDINGS (North, South, East, West avenues) ---
+  const outerBuildings: Parameters<typeof buildEgyptianBuilding>[0][] = [
+    { x: -13.5, z: -34.0, width: 12, floors: 4, depth: 10, facingDir: 1, plasterMat: ochreMat, addUnfinishedBrickTop: true, seed: 11 },
+    { x: 13.5, z: -34.0, width: 12, floors: 5, depth: 10, facingDir: -1, plasterMat: terraMat, seed: 12 },
+    { x: -27.5, z: -34.0, width: 12, floors: 4, depth: 10, facingDir: 1, plasterMat: warmMat, seed: 13 },
+    { x: 27.5, z: -34.0, width: 12, floors: 4, depth: 10, facingDir: -1, plasterMat: tealMat, seed: 14 },
+    { x: -27.5, z: -10.0, width: 11, floors: 4, depth: 12, facingDir: 1, plasterMat: terraMat, addUnfinishedBrickTop: true, seed: 15 },
+    { x: -27.5, z: 7.5, width: 11, floors: 4, depth: 12, facingDir: 1, plasterMat: ochreMat, seed: 16 },
+    { x: 27.5, z: -10.0, width: 11, floors: 5, depth: 12, facingDir: -1, plasterMat: warmMat, seed: 17 },
+    { x: 27.5, z: 7.5, width: 11, floors: 4, depth: 12, facingDir: -1, plasterMat: tealMat, addUnfinishedBrickTop: true, seed: 18 },
+    { x: -28.0, z: 33.5, width: 11, floors: 4, depth: 10, facingDir: 1, plasterMat: ochreMat, seed: 19 },
+    { x: 28.5, z: 33.5, width: 11, floors: 4, depth: 10, facingDir: -1, plasterMat: terraMat, seed: 20 },
+  ];
+  outerBuildings.forEach((cfg) => {
+    worldGroup.add(buildEgyptianBuilding(cfg, archMats, windowGlowMeshes));
+    addCollider(cfg.x, cfg.z, cfg.width, cfg.depth);
+  });
+
+  // --- ENTERABLE RESTAURANT: "مطعم أبو علي" (West side, Z: -16.2 to -10.4) ---
+  const restFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(7.2, 5.4),
+    new THREE.MeshStandardMaterial({ map: textures.tileFloor, roughness: 0.5 })
+  );
+  restFloor.rotation.x = -Math.PI / 2;
+  restFloor.position.set(-10.8, 0.17, -13.2);
+  worldGroup.add(restFloor);
+  addBox(7.2, 3.6, 0.25, -10.8, 0.16, -15.9, terraMat, true);
+  addBox(0.25, 3.6, 5.6, -14.4, 0.16, -13.2, terraMat, true);
+  addBox(0.25, 0.9, 5.6, -7.25, 2.86, -13.2, terraMat, false);
+  const restSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 1.05, 4.4),
+    new THREE.MeshStandardMaterial({
+      map: makeShopSignTex('مطعم أبو علي', 'كشري • حواوشي • مشويات', '#7f1d1d', '#fbbf24'),
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.18,
+      roughness: 0.4,
+    })
+  );
+  restSign.position.set(-7.1, 3.55, -13.2);
+  const restCounter = addBox(1.1, 1.0, 3.8, -12.8, 0.18, -13.2, furnMats.walnut, true);
+  const restTable = buildDiningTable(furnMats);
+  restTable.position.set(-9.6, 0.18, -13.2);
+  restTable.scale.set(0.85, 0.95, 0.85);
+  worldGroup.add(restSign, restTable);
+  const restLight = new THREE.PointLight(0xffcb80, 2.2, 10, 1.5);
+  restLight.position.set(-10.5, 3.1, -13.2);
+  worldGroup.add(restLight);
+  interactives.push({
+    prompt: { id: 'restaurant_shop', labelAr: 'مطعم أبو علي (أكل مصري سخن)', labelEn: 'Abu Ali Restaurant', actionType: 'restaurant_shop', icon: 'beans', distance: 0 },
+    pos: new THREE.Vector3(-8.4, 1.0, -13.2),
+    radius: 3.1,
+    mesh: restCounter,
+  });
+
+  // --- ENTERABLE CLOTHING STORE: "محل هدوم الحارة" (West side, Z: 10.6 to 15.8) ---
+  const clothFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(7.2, 5.2),
+    new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: 0xebe6df, roughness: 0.4 })
+  );
+  clothFloor.rotation.x = -Math.PI / 2;
+  clothFloor.position.set(-10.8, 0.17, 13.2);
+  worldGroup.add(clothFloor);
+  addBox(7.2, 3.6, 0.25, -10.8, 0.16, 15.8, innerWallMat, true);
+  addBox(7.2, 3.6, 0.25, -10.8, 0.16, 10.6, innerWallMat, true);
+  addBox(0.25, 3.6, 5.2, -14.4, 0.16, 13.2, innerWallMat, true);
+  addBox(0.25, 0.9, 5.2, -7.25, 2.86, 13.2, tealMat, false);
+  const clothSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 1.05, 4.4),
+    new THREE.MeshStandardMaterial({
+      map: makeShopSignTex('هدوم الحارة', 'ملابس رجالي • ستايل وجلاليب', '#4c1d95', '#f5d0fe'),
+      emissive: 0xa855f7,
+      emissiveIntensity: 0.18,
+    })
+  );
+  clothSign.position.set(-7.1, 3.55, 13.2);
+  worldGroup.add(clothSign);
+  // Clothing racks with hanging shirts inside store
+  [11.6, 14.8].forEach((rz, ri) => {
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.06), furnMats.chrome);
+    rack.position.set(-11.2, 1.7, rz);
+    worldGroup.add(rack);
+    [0x1d4ed8, 0xb91c1c, 0x15803d, 0xf59e0b].forEach((col, ci) => {
+      const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.12), new THREE.MeshStandardMaterial({ color: col, roughness: 0.85 }));
+      shirt.position.set(-12.0 + ci * 0.56 + ri * 0.04, 1.32, rz);
+      worldGroup.add(shirt);
+    });
+  });
+  const clothMirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.9, 1.0), new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.95, roughness: 0.08 }));
+  clothMirror.position.set(-14.2, 1.25, 13.2);
+  worldGroup.add(clothMirror);
+  const clothLight = new THREE.PointLight(0xfff6e5, 2.3, 10, 1.4);
+  clothLight.position.set(-10.6, 3.1, 13.2);
+  worldGroup.add(clothLight);
+  interactives.push({
+    prompt: { id: 'clothing_shop', labelAr: 'محل هدوم الحارة (تغيير اللبس)', labelEn: 'Clothing Store & Wardrobe', actionType: 'clothing_shop', icon: 'store', distance: 0 },
+    pos: new THREE.Vector3(-9.2, 1.0, 13.2),
+    radius: 3.1,
+  });
+
+  // --- ENTERABLE BARBERSHOP: "حلاق المعلم" (East side, Z: 10.6 to 15.8) ---
+  const barberFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(7.0, 5.2),
+    new THREE.MeshStandardMaterial({ map: textures.kitchenTile, roughness: 0.36 })
+  );
+  barberFloor.rotation.x = -Math.PI / 2;
+  barberFloor.position.set(10.8, 0.17, 13.2);
+  worldGroup.add(barberFloor);
+  addBox(7.0, 3.6, 0.25, 10.8, 0.16, 15.8, innerWallMat, true);
+  addBox(7.0, 3.6, 0.25, 10.8, 0.16, 10.6, innerWallMat, true);
+  addBox(0.25, 3.6, 5.2, 14.3, 0.16, 13.2, innerWallMat, true);
+  addBox(0.25, 0.9, 5.2, 7.3, 2.86, 13.2, ochreMat, false);
+  const barberSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 1.05, 4.2),
+    new THREE.MeshStandardMaterial({
+      map: makeShopSignTex('حلاق المعلم', 'قص شعر • دقن • حلاقة', '#831843', '#fbcfe8'),
+      emissive: 0xec4899,
+      emissiveIntensity: 0.18,
+    })
+  );
+  barberSign.position.set(7.15, 3.55, 13.2);
+  // Iconic rotating barber pole
+  const bPole = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.11, 0.11, 0.95, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0xf43f5e, emissiveIntensity: 0.25, roughness: 0.2 })
+  );
+  bPole.position.set(7.12, 2.1, 10.95);
+  // Barber chair + vanity mirror inside
+  const bChairBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.45, 12), furnMats.chrome);
+  bChairBase.position.set(11.4, 0.4, 13.2);
+  const bChairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.62), new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5 }));
+  bChairSeat.position.set(11.4, 0.68, 13.2);
+  const bChairBack = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.68, 0.6), new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5 }));
+  bChairBack.position.set(11.12, 1.05, 13.2);
+  const bMirror = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.3, 1.8), new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.95, roughness: 0.08 }));
+  bMirror.position.set(14.12, 1.6, 13.2);
+  worldGroup.add(barberSign, bPole, bChairBase, bChairSeat, bChairBack, bMirror);
+  const barberLight = new THREE.PointLight(0xffffff, 2.2, 10, 1.4);
+  barberLight.position.set(10.8, 3.1, 13.2);
+  worldGroup.add(barberLight);
+  interactives.push({
+    prompt: { id: 'barber_shop', labelAr: 'حلاق المعلم (قصة شعر ودقن)', labelEn: "El-Moallem's Barbershop", actionType: 'barber_shop', icon: 'water', distance: 0 },
+    pos: new THREE.Vector3(9.6, 1.0, 13.2),
+    radius: 3.1,
+  });
+
+  // --- REPAIR GARAGE BAY (East side, Z: -16.0 to -9.8 — next to MEFAK workshop!) ---
+  const garageFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.6, 6.0),
+    new THREE.MeshStandardMaterial({ map: textures.workshopFloor, roughness: 0.78 })
+  );
+  garageFloor.rotation.x = -Math.PI / 2;
+  garageFloor.position.set(11.4, 0.17, -12.8);
+  worldGroup.add(garageFloor);
+  addBox(8.6, 3.8, 0.25, 11.4, 0.16, -15.9, wsWallMat, true);
+  addBox(0.25, 3.8, 6.2, 15.6, 0.16, -12.8, wsWallMat, true);
+  addBox(8.6, 0.25, 6.2, 11.4, 3.85, -12.8, wsWallMat, false, false);
+  const garageSign = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 1.05, 5.2),
+    new THREE.MeshStandardMaterial({
+      map: makeShopSignTex('جراج وميكانيكا مِفَك', 'صيانة • دهان • جنوط • تعديل', '#7c2d12', '#fbbf24'),
+      emissive: 0xf97316,
+      emissiveIntensity: 0.22,
+    })
+  );
+  garageSign.position.set(7.1, 3.55, -12.8);
+  // Hydraulic lift posts
+  [[-11.2, 11.2], [-14.4, 11.2]].forEach(([lz, lx]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.9, 0.32), new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.55, roughness: 0.38 }));
+    post.position.set(lx, 1.6, lz);
+    worldGroup.add(post);
+  });
+  worldGroup.add(garageSign);
+  interactives.push({
+    prompt: { id: 'garage_bay', labelAr: 'جراج مِفَك (صيانة وتعديل عربيتك)', labelEn: 'Repair Garage & Custom Shop', actionType: 'garage_bay', icon: 'wrench', distance: 0 },
+    pos: new THREE.Vector3(8.5, 1.0, -12.8),
+    radius: 3.4,
+  });
+
+  // --- VEHICLE DEALERSHIP: "معرض عربيات النيل" (South-West block, facing South Cross Street) ---
+  const dealerPad = new THREE.Mesh(
+    new THREE.BoxGeometry(15.5, 0.22, 9.2),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.1 })
+  );
+  dealerPad.position.set(-14.5, 0.11, 32.0);
+  dealerPad.receiveShadow = true;
+  worldGroup.add(dealerPad);
+  addBox(15.5, 4.2, 0.35, -14.5, 0.22, 36.4, wsWallMat, true);
+  addBox(15.5, 0.3, 9.2, -14.5, 4.2, 32.0, archMats.darkMetalMat, false, false);
+  const dealerSign = new THREE.Mesh(
+    new THREE.BoxGeometry(8.5, 1.25, 0.3),
+    new THREE.MeshStandardMaterial({
+      map: makeShopSignTex('معرض عربيات النيل', 'سيارات • موتوسيكلات • عجل', '#0e7490', '#e0f2fe'),
+      emissive: 0x06b6d4,
+      emissiveIntensity: 0.25,
+    })
+  );
+  dealerSign.position.set(-14.5, 4.65, 27.6);
+  // Display showroom car on pad
+  const showCar = buildSedanCar(0xb91c1c, false);
+  showCar.position.set(-14.5, 0.24, 31.8);
+  showCar.rotation.y = 0.35;
+  worldGroup.add(dealerSign, showCar);
+  addCollider(-14.5, 31.8, 2.2, 4.3);
+  const showMoto = buildMotorbike(0xf59e0b);
+  showMoto.position.set(-10.2, 0.24, 31.4);
+  showMoto.rotation.y = -0.3;
+  worldGroup.add(showMoto);
+  interactives.push({
+    prompt: { id: 'dealership_shop', labelAr: 'معرض عربيات النيل (شراء مركبات)', labelEn: 'Nile Motors Dealership', actionType: 'dealership_shop', icon: 'store', distance: 0 },
+    pos: new THREE.Vector3(-14.5, 1.0, 28.4),
+    radius: 3.8,
+  });
+
+  // --- PARKING LOT & TAXI STAND (South-East block) ---
+  const parkLot = new THREE.Mesh(
+    new THREE.PlaneGeometry(15.5, 10.0),
+    new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.9 })
+  );
+  parkLot.rotation.x = -Math.PI / 2;
+  parkLot.position.set(14.0, 0.03, 32.6);
+  parkLot.receiveShadow = true;
+  worldGroup.add(parkLot);
+  [8.2, 12.0, 15.8, 19.6].forEach((px) => {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 4.4), stripeMat);
+    line.rotation.x = -Math.PI / 2;
+    line.position.set(px, 0.045, 30.2);
+    worldGroup.add(line);
+  });
+  const parkSign = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.95, 0.2),
+    new THREE.MeshStandardMaterial({ map: makeShopSignTex('باركينج وموقف تاكسي', 'مخصص لمركباتك', '#1e3a8a', '#facc15') })
+  );
+  parkSign.position.set(14.0, 2.8, 27.6);
+  const pPoleL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6), archMats.darkMetalMat);
+  pPoleL.position.set(12.2, 1.4, 27.6);
+  const pPoleR = pPoleL.clone();
+  pPoleR.position.x = 15.8;
+  worldGroup.add(parkSign, pPoleL, pPoleR);
+
+  // =========================================================================
+  // 3. WEST SIDE — PLAYER HOME (X: -15.5 to -7.4, Z: -10 to +0.5)
   // =========================================================================
   const homeFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(8.1, 10.5),
-    new THREE.MeshStandardMaterial({ map: textures.tileFloor, roughness: 0.7 })
+    new THREE.MeshStandardMaterial({ map: textures.tileFloor, normalMap: textures.tileNormal, roughness: 0.65 })
   );
   homeFloor.rotation.x = -Math.PI / 2;
   homeFloor.position.set(-11.45, 0.17, -4.75);
   homeFloor.receiveShadow = true;
   worldGroup.add(homeFloor);
 
-  // Kitchen area tile patch (north-west corner)
   const kFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(4.0, 4.2),
-    new THREE.MeshStandardMaterial({ map: textures.kitchenTile, roughness: 0.45 })
+    new THREE.MeshStandardMaterial({ map: textures.kitchenTile, normalMap: textures.tileNormal, roughness: 0.42 })
   );
   kFloor.rotation.x = -Math.PI / 2;
   kFloor.position.set(-13.5, 0.185, -7.8);
   kFloor.receiveShadow = true;
   worldGroup.add(kFloor);
 
-  // Egyptian living room rug
   const baseRug = new THREE.Mesh(
     new THREE.PlaneGeometry(3.2, 2.3),
-    new THREE.MeshStandardMaterial({ map: textures.egyptianRug, roughness: 0.92 })
+    new THREE.MeshStandardMaterial({ map: textures.egyptianRug, roughness: 0.94 })
   );
   baseRug.rotation.x = -Math.PI / 2;
   baseRug.position.set(-10.2, 0.19, -3.2);
   worldGroup.add(baseRug);
 
-  // Home Walls (with open front door gap at X=-7.4, Z=-4.8..-3.0)
+  // Home Walls (preserving exact door gap!)
   const homeH = 3.5;
-  addBox(8.2, homeH, 0.25, -11.45, 0.16, -9.95, innerWallMat, true); // North back wall
-  addBox(8.2, homeH, 0.25, -11.45, 0.16, 0.45, innerWallMat, true);  // South wall
-  addBox(0.25, homeH, 10.5, -15.45, 0.16, -4.75, innerWallMat, true); // West wall
-  addBox(0.25, homeH, 4.9, -7.45, 0.16, -7.5, warmMat, true);        // Front north segment
-  addBox(0.25, homeH, 3.6, -7.45, 0.16, -1.35, warmMat, true);       // Front south segment
-  addBox(0.28, 0.9, 2.0, -7.45, 2.76, -4.05, warmMat, false);        // Door lintel
+  addBox(8.2, homeH, 0.25, -11.45, 0.16, -9.95, innerWallMat, true);
+  addBox(8.2, homeH, 0.25, -11.45, 0.16, 0.45, innerWallMat, true);
+  addBox(0.25, homeH, 10.5, -15.45, 0.16, -4.75, innerWallMat, true);
+  addBox(0.25, homeH, 4.9, -7.45, 0.16, -7.5, warmMat, true);
+  addBox(0.25, homeH, 3.6, -7.45, 0.16, -1.35, warmMat, true);
+  addBox(0.28, 0.9, 2.0, -7.45, 2.76, -4.05, warmMat, false);
 
-  // Upper floor above player home so from street it looks like a real Egyptian apartment building!
-  addBox(8.4, 7.2, 10.8, -11.45, 3.66, -4.75, warmMat, false, true);
-  // Roof slab (ceiling) inside home
+  // Detailed upper apartment stories + balconies + rooftop tanks above player home!
+  const homeUpper = new THREE.Group();
+  const upBody = new THREE.Mesh(new THREE.BoxGeometry(8.4, 7.0, 10.8), warmMat);
+  upBody.position.set(-11.45, 7.16, -4.75);
+  upBody.castShadow = true;
+  upBody.receiveShadow = true;
+  homeUpper.add(upBody);
   addBox(8.2, 0.2, 10.5, -11.45, 3.56, -4.75, innerWallMat, false, false);
+  [-7.2, -2.3].forEach((wz, idx) => {
+    const bay = buildWindowBay(archMats, windowGlowMeshes, true, idx === 0 ? 'blue' : 'green', idx === 1, 20 + idx);
+    bay.position.set(-7.22, 5.8, wz);
+    bay.rotation.y = Math.PI / 2;
+    homeUpper.add(bay);
+  });
+  const homeRoofGroup = new THREE.Group();
+  homeRoofGroup.position.set(-11.45, 0, -4.75);
+  buildRooftopDetails(homeRoofGroup, 8.4, 10.8, 10.66, archMats, 2);
+  homeUpper.add(homeRoofGroup);
+  worldGroup.add(homeUpper);
 
-  // Home Front Door (animated pivot!)
+  // Home Front Door (paneled wood + brass handle)
   const homeDoorPivot = new THREE.Group();
   homeDoorPivot.position.set(-7.45, 0.16, -3.15);
-  const homeDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 1.75), walnutMat);
+  const homeDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 1.75), furnMats.walnut);
   homeDoorLeaf.position.set(0, 1.275, -0.88);
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9, roughness: 0.2 }));
+  homeDoorLeaf.castShadow = true;
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), furnMats.brass);
   knob.position.set(0.1, 1.1, -1.52);
   homeDoorPivot.add(homeDoorLeaf, knob);
   worldGroup.add(homeDoorPivot);
@@ -332,19 +830,18 @@ export function buildEgyptianWorld(
     mesh: homeDoorPivot,
   });
 
-  // Home Interior Light Switches
-  const homeLivingLight = new THREE.PointLight(0xffdca8, 2.4, 14, 1.4);
-  homeLivingLight.position.set(-10.2, 3.1, -3.0);
+  // Home Interior Lights
+  const homeLivingLight = new THREE.PointLight(0xffdca8, 2.6, 15, 1.35);
+  homeLivingLight.position.set(-10.2, 3.15, -3.0);
   worldGroup.add(homeLivingLight);
-  const homeBedroomLight = new THREE.PointLight(0xffd28a, 1.8, 10, 1.4);
-  homeBedroomLight.position.set(-13.8, 3.1, -1.8);
+  const homeBedroomLight = new THREE.PointLight(0xffd28a, 1.9, 10, 1.4);
+  homeBedroomLight.position.set(-13.8, 3.15, -1.8);
   worldGroup.add(homeBedroomLight);
-  const homeKitchenLight = new THREE.PointLight(0xf1f5f9, 1.9, 10, 1.4);
-  homeKitchenLight.position.set(-13.3, 3.1, -7.8);
+  const homeKitchenLight = new THREE.PointLight(0xf1f5f9, 2.0, 10, 1.4);
+  homeKitchenLight.position.set(-13.3, 3.15, -7.8);
   worldGroup.add(homeKitchenLight);
 
-  // Light switch plaque on wall near front door
-  const swPlate = addBox(0.08, 0.24, 0.16, -7.62, 1.35, -2.55, whiteMat, false, false);
+  const swPlate = addBox(0.08, 0.24, 0.16, -7.62, 1.35, -2.55, furnMats.ceramic, false, false);
   interactives.push({
     prompt: { id: 'light_home', labelAr: 'مفتاح نور البيت', labelEn: 'Living Room Light', actionType: 'light_home', icon: 'lamp', distance: 0 },
     pos: new THREE.Vector3(-7.75, 1.3, -2.55),
@@ -352,62 +849,46 @@ export function buildEgyptianWorld(
     mesh: swPlate,
   });
 
-  // --- KITCHEN (NW corner of home) ---
-  // Refrigerator with animated door
-  const fridgeBase = addBox(0.92, 1.95, 0.84, -14.75, 0.18, -9.2, whiteMat, true);
-  const fridgeDoorPivot = new THREE.Group();
-  fridgeDoorPivot.position.set(-14.29, 0.18, -8.78);
-  const fridgeDoor = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.9, 0.08), whiteMat);
-  fridgeDoor.position.set(-0.45, 0.96, 0.04);
-  const fridgeHandle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 0.09), darkMetalMat);
-  fridgeHandle.position.set(-0.12, 1.15, 0.11);
-  fridgeDoorPivot.add(fridgeDoor, fridgeHandle);
-  worldGroup.add(fridgeDoorPivot);
+  // --- REALISTIC KITCHEN APPLIANCES ---
+  const fridgeBuilt = buildRefrigerator(furnMats);
+  fridgeBuilt.group.position.set(-14.75, 0.18, -9.2);
+  worldGroup.add(fridgeBuilt.group);
+  addCollider(-14.75, -9.2, 0.94, 0.84);
+  const fridgeDoorPivot = fridgeBuilt.doorPivot;
   interactives.push({
     prompt: { id: 'fridge', labelAr: 'التلاجة والمقادير', labelEn: 'Refrigerator & Food', actionType: 'fridge', icon: 'fridge', distance: 0 },
     pos: new THREE.Vector3(-14.5, 1.1, -8.4),
     radius: 2.3,
-    mesh: fridgeBase,
+    mesh: fridgeBuilt.group,
   });
 
-  // Kitchen counter + animated cabinet doors
-  addBox(2.4, 0.9, 0.78, -12.6, 0.18, -9.35, benchMat, true);
-  const counterTop = addBox(2.46, 0.08, 0.84, -12.6, 1.08, -9.35, whiteMat, false, false);
-  const cabinetDoorPivot = new THREE.Group();
-  cabinetDoorPivot.position.set(-13.15, 0.24, -8.94);
-  const cabLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.74, 0.06), walnutMat);
-  cabLeaf.position.set(0.48, 0.37, 0);
-  const cabKnob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9, roughness: 0.2 }));
-  cabKnob.position.set(0.84, 0.48, 0.05);
-  cabinetDoorPivot.add(cabLeaf, cabKnob);
-  worldGroup.add(cabinetDoorPivot);
-
-  // Stove with 4 burners
-  const stove = addBox(0.92, 0.92, 0.78, -10.85, 0.18, -9.35, darkMetalMat, true);
-  for (let bx = -0.22; bx <= 0.23; bx += 0.44) {
-    for (let bz = -0.18; bz <= 0.19; bz += 0.36) {
-      const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 14), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
-      burner.position.set(-10.85 + bx, 1.12, -9.35 + bz);
-      worldGroup.add(burner);
-    }
-  }
-  interactives.push({
-    prompt: { id: 'stove', labelAr: 'البوتاجاز والطبخ', labelEn: 'Stove & Cooking', actionType: 'stove', icon: 'stove', distance: 0 },
-    pos: new THREE.Vector3(-10.85, 1.0, -8.7),
-    radius: 2.3,
-    mesh: stove,
-  });
+  const counterBuilt = buildKitchenCounter(furnMats);
+  counterBuilt.group.position.set(-12.6, 0.18, -9.35);
+  worldGroup.add(counterBuilt.group);
+  addCollider(-12.6, -9.35, 2.4, 0.8);
+  const cabinetDoorPivot = counterBuilt.cabinetPivot;
   interactives.push({
     prompt: { id: 'cabinet', labelAr: 'دولاب المطبخ', labelEn: 'Kitchen Cabinet', actionType: 'cabinet', icon: 'cabinet', distance: 0 },
     pos: new THREE.Vector3(-12.6, 1.1, -8.7),
     radius: 2.1,
-    mesh: counterTop,
+    mesh: counterBuilt.group,
   });
 
-  // Animated Home Window facing the street
+  const stoveBuilt = buildGasStove(furnMats);
+  stoveBuilt.position.set(-10.85, 0.18, -9.35);
+  worldGroup.add(stoveBuilt);
+  addCollider(-10.85, -9.35, 0.92, 0.78);
+  interactives.push({
+    prompt: { id: 'stove', labelAr: 'البوتاجاز والطبخ', labelEn: 'Stove & Cooking', actionType: 'stove', icon: 'stove', distance: 0 },
+    pos: new THREE.Vector3(-10.85, 1.0, -8.7),
+    radius: 2.3,
+    mesh: stoveBuilt,
+  });
+
+  // Animated Home Window facing street
   const winPivot = new THREE.Group();
   winPivot.position.set(-7.58, 1.65, -6.2);
-  const winShutter = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.95), tealMat);
+  const winShutter = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, 0.95), archMats.shutterGreenMat);
   winShutter.position.set(0, 0, 0.475);
   winPivot.add(winShutter);
   worldGroup.add(winPivot);
@@ -418,34 +899,32 @@ export function buildEgyptianWorld(
     mesh: winPivot,
   });
 
-  // Dining table
-  addContactShadow(-12.2, -6.4, 1.7, 1.2, 0.19);
-  const diningTop = addBox(1.45, 0.08, 0.95, -12.2, 0.92, -6.4, walnutMat, true);
-  addBox(0.1, 0.74, 0.1, -12.82, 0.18, -6.78, walnutMat, false);
-  addBox(0.1, 0.74, 0.1, -11.58, 0.18, -6.78, walnutMat, false);
-  addBox(0.1, 0.74, 0.1, -12.82, 0.18, -6.02, walnutMat, false);
-  addBox(0.1, 0.74, 0.1, -11.58, 0.18, -6.02, walnutMat, false);
+  // Realistic Dining Table
+  addContactShadow(-12.2, -6.4, 1.75, 1.25, 0.19);
+  const diningBuilt = buildDiningTable(furnMats);
+  diningBuilt.position.set(-12.2, 0.18, -6.4);
+  worldGroup.add(diningBuilt);
+  addCollider(-12.2, -6.4, 1.5, 0.95);
   interactives.push({
     prompt: { id: 'dining', labelAr: 'السفرة (أكل وشرب)', labelEn: 'Dining Table', actionType: 'dining', icon: 'dining', distance: 0 },
     pos: new THREE.Vector3(-12.2, 0.9, -6.4),
     radius: 2.1,
-    mesh: diningTop,
+    mesh: diningBuilt,
   });
 
-  // --- BEDROOM (SW corner of home) ---
-  const bedFrame = addBox(1.75, 0.38, 2.25, -14.15, 0.18, -1.25, walnutMat, true);
-  addBox(1.62, 0.2, 2.08, -14.15, 0.56, -1.25, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 }));
-  addBox(1.64, 0.12, 1.25, -14.15, 0.76, -1.62, new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.85 }));
-  addBox(0.75, 0.16, 0.45, -14.15, 0.76, -0.48, whiteMat);
+  // Realistic Slatted Wooden Bed
+  const bedBuilt = buildBed(furnMats, 1.75);
+  bedBuilt.position.set(-14.15, 0.18, -1.25);
+  worldGroup.add(bedBuilt);
+  addCollider(-14.15, -1.25, 1.75, 2.25);
   interactives.push({
     prompt: { id: 'bed', labelAr: 'السرير (نوم وراحة)', labelEn: 'Bed (Sleep)', actionType: 'bed', icon: 'bed', distance: 0 },
     pos: new THREE.Vector3(-13.7, 0.75, -1.3),
     radius: 2.4,
-    mesh: bedFrame,
+    mesh: bedBuilt,
   });
 
-  // Separate bedroom light switch plaque
-  const bedSw = addBox(0.08, 0.24, 0.16, -15.28, 1.35, -2.9, whiteMat, false, false);
+  const bedSw = addBox(0.08, 0.24, 0.16, -15.28, 1.35, -2.9, furnMats.ceramic, false, false);
   interactives.push({
     prompt: { id: 'light_bedroom', labelAr: 'مفتاح نور الأوضة', labelEn: 'Bedroom Light Switch', actionType: 'light_bedroom', icon: 'lamp', distance: 0 },
     pos: new THREE.Vector3(-14.7, 1.3, -2.9),
@@ -453,81 +932,117 @@ export function buildEgyptianWorld(
     mesh: bedSw,
   });
 
-  // --- BATHROOM SINK CORNER (West center) ---
-  const sink = addBox(0.68, 0.88, 0.52, -14.95, 0.18, -4.6, whiteMat, true);
+  // Realistic Ceramic Bathroom Vanity & Mirror
+  const vanityBuilt = buildBathroomVanity(furnMats);
+  vanityBuilt.position.set(-14.95, 0.18, -4.6);
+  worldGroup.add(vanityBuilt);
+  addCollider(-14.95, -4.6, 0.7, 0.65);
   interactives.push({
     prompt: { id: 'bathroom', labelAr: 'الحمام (اغسل وشك)', labelEn: 'Bathroom Sink', actionType: 'bathroom', icon: 'water', distance: 0 },
     pos: new THREE.Vector3(-14.6, 1.0, -4.6),
     radius: 2.0,
-    mesh: sink,
+    mesh: vanityBuilt,
   });
 
-  // --- LIVING ROOM (East side inside home) ---
-  const sofaSeat = addBox(2.2, 0.44, 0.88, -10.2, 0.18, -0.85, new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.88 }), true);
-  addBox(2.2, 0.56, 0.22, -10.2, 0.62, -0.52, new THREE.MeshStandardMaterial({ color: 0x6b2510, roughness: 0.9 }));
+  // Plush Tufted Living Room Sofa
+  const sofaBuilt = buildSofa(furnMats);
+  sofaBuilt.position.set(-10.2, 0.18, -0.85);
+  worldGroup.add(sofaBuilt);
+  addCollider(-10.2, -0.85, 2.2, 0.88);
   interactives.push({
     prompt: { id: 'sofa', labelAr: 'الكنبة (ريّح شوية)', labelEn: 'Sofa (Rest)', actionType: 'sofa', icon: 'sofa', distance: 0 },
     pos: new THREE.Vector3(-10.2, 0.65, -1.2),
     radius: 2.2,
-    mesh: sofaSeat,
+    mesh: sofaBuilt,
   });
 
-  // Coffee table in living room
-  addBox(1.15, 0.4, 0.65, -10.2, 0.18, -2.55, walnutMat, true);
+  // Coffee table + thin-bezel TV Console broadcasting Cairo evening screen!
+  const coffeeTbl = buildDiningTable(furnMats);
+  coffeeTbl.scale.set(0.76, 0.55, 0.68);
+  coffeeTbl.position.set(-10.2, 0.18, -2.55);
+  worldGroup.add(coffeeTbl);
+  addCollider(-10.2, -2.55, 1.15, 0.65);
 
-  // Living room TV console
-  addBox(1.5, 0.52, 0.45, -10.2, 0.18, -4.45, darkMetalMat, true);
+  const tvCredenza = addBox(1.55, 0.5, 0.44, -10.2, 0.18, -4.45, furnMats.walnut, true);
+  const tvFrame = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.76, 0.06), furnMats.steel);
+  tvFrame.position.set(-10.2, 1.12, -4.45);
   const tvScreen = new THREE.Mesh(
-    new THREE.BoxGeometry(1.18, 0.7, 0.06),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x1d4ed8, emissiveIntensity: 0.28, roughness: 0.2 })
+    new THREE.PlaneGeometry(1.18, 0.66),
+    new THREE.MeshStandardMaterial({
+      map: textures.tvBroadcast,
+      emissiveMap: textures.tvBroadcast,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
+      roughness: 0.18,
+    })
   );
-  tvScreen.position.set(-10.2, 1.12, -4.45);
-  worldGroup.add(tvScreen);
-  windowGlowMeshes.push(tvScreen);
+  tvScreen.position.set(-10.2, 1.12, -4.415);
+  const tvScreenBack = tvScreen.clone();
+  tvScreenBack.rotation.y = Math.PI;
+  tvScreenBack.position.z = -4.485;
+  worldGroup.add(tvFrame, tvScreen, tvScreenBack);
   interactives.push({
     prompt: { id: 'tv', labelAr: 'التلفزيون', labelEn: 'Television', actionType: 'tv', icon: 'tv', distance: 0 },
     pos: new THREE.Vector3(-10.2, 1.0, -3.7),
     radius: 2.2,
-    mesh: tvScreen,
+    mesh: tvCredenza,
   });
 
   // =========================================================================
-  // 3. EAST SIDE — ELECTRONICS WORKSHOP "ورشة مِفَك" (X: +7.4 to +15.4, Z: -9.5 to -0.5)
+  // 4. EAST SIDE — ELECTRONICS WORKSHOP "ورشة مِفَك"
   // =========================================================================
   const wsFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(8.0, 9.0),
-    new THREE.MeshStandardMaterial({ map: textures.workshopFloor, roughness: 0.85 })
+    new THREE.MeshStandardMaterial({ map: textures.workshopFloor, normalMap: textures.sidewalkNormal, roughness: 0.85 })
   );
   wsFloor.rotation.x = -Math.PI / 2;
   wsFloor.position.set(11.4, 0.17, -5.0);
   wsFloor.receiveShadow = true;
   worldGroup.add(wsFloor);
 
-  // Workshop walls (front door gap facing West toward street at X=+7.4, Z=-6.0..-4.0)
-  addBox(8.0, homeH, 0.25, 11.4, 0.16, -9.5, wsWallMat, true); // North
-  addBox(8.0, homeH, 0.25, 11.4, 0.16, -0.5, wsWallMat, true); // South
-  addBox(0.25, homeH, 9.0, 15.4, 0.16, -5.0, wsWallMat, true); // East
-  addBox(0.25, homeH, 3.6, 7.4, 0.16, -7.75, tealMat, true);   // Front north
-  addBox(0.25, homeH, 3.6, 7.4, 0.16, -2.25, tealMat, true);   // Front south
-  addBox(0.28, 0.9, 2.0, 7.4, 2.76, -5.0, tealMat, false);     // Door lintel
-  addBox(8.2, 7.2, 9.2, 11.4, 3.66, -5.0, ochreMat, false, true); // Floors above workshop
-  addBox(8.0, 0.2, 9.0, 11.4, 3.56, -5.0, wsWallMat, false, false); // Ceiling
+  addBox(8.0, homeH, 0.25, 11.4, 0.16, -9.5, wsWallMat, true);
+  addBox(8.0, homeH, 0.25, 11.4, 0.16, -0.5, wsWallMat, true);
+  addBox(0.25, homeH, 9.0, 15.4, 0.16, -5.0, wsWallMat, true);
+  addBox(0.25, homeH, 3.6, 7.4, 0.16, -7.75, tealMat, true);
+  addBox(0.25, homeH, 3.6, 7.4, 0.16, -2.25, tealMat, true);
+  addBox(0.28, 0.9, 2.0, 7.4, 2.76, -5.0, tealMat, false);
 
-  // Workshop Arabic shop sign above door
+  // Upper residential building floors above workshop
+  const wsUpperBody = new THREE.Mesh(new THREE.BoxGeometry(8.2, 7.0, 9.2), ochreMat);
+  wsUpperBody.position.set(11.4, 7.16, -5.0);
+  wsUpperBody.castShadow = true;
+  worldGroup.add(wsUpperBody);
+  addBox(8.0, 0.2, 9.0, 11.4, 3.56, -5.0, wsWallMat, false, false);
+  [-7.2, -2.8].forEach((wz, idx) => {
+    const bay = buildWindowBay(archMats, windowGlowMeshes, true, idx === 0 ? 'green' : 'blue', idx === 0, 30 + idx);
+    bay.position.set(7.24, 5.8, wz);
+    bay.rotation.y = -Math.PI / 2;
+    worldGroup.add(bay);
+  });
+  const wsRoofGrp = new THREE.Group();
+  wsRoofGrp.position.set(11.4, 0, -5.0);
+  buildRooftopDetails(wsRoofGrp, 8.2, 9.2, 10.66, archMats, 5);
+  worldGroup.add(wsRoofGrp);
+
+  // Illuminated Arabic workshop sign "ورشة مِفَك"
+  const wsSignFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.26, 4.6), archMats.darkMetalMat);
+  wsSignFrame.position.set(7.1, 3.55, -5.0);
   const wsSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 1.15, 4.4),
-    new THREE.MeshStandardMaterial({ map: textures.signWorkshop, roughness: 0.4 })
+    new THREE.BoxGeometry(0.26, 1.15, 4.4),
+    new THREE.MeshStandardMaterial({
+      map: textures.signWorkshop,
+      emissive: 0xf59e0b,
+      emissiveMap: textures.signWorkshop,
+      emissiveIntensity: 0.28,
+      roughness: 0.35,
+    })
   );
-  wsSign.position.set(7.1, 3.55, -5.0);
-  worldGroup.add(wsSign);
+  wsSign.position.set(7.08, 3.55, -5.0);
+  worldGroup.add(wsSignFrame, wsSign);
 
-  // Workshop Front Door
   const wsDoorPivot = new THREE.Group();
   wsDoorPivot.position.set(7.4, 0.16, -5.9);
-  const wsDoorLeaf = new THREE.Mesh(
-    new THREE.BoxGeometry(0.12, 2.55, 1.8),
-    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.5, metalness: 0.4 })
-  );
+  const wsDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.55, 1.8), archMats.corrugatedMat);
   wsDoorLeaf.position.set(0, 1.275, 0.9);
   wsDoorPivot.add(wsDoorLeaf);
   worldGroup.add(wsDoorPivot);
@@ -538,13 +1053,11 @@ export function buildEgyptianWorld(
     mesh: wsDoorPivot,
   });
 
-  // Workshop Lighting
-  const workshopLight = new THREE.PointLight(0xfff1d6, 2.8, 16, 1.3);
+  const workshopLight = new THREE.PointLight(0xfff1d6, 3.0, 16, 1.3);
   workshopLight.position.set(11.6, 3.1, -5.0);
   worldGroup.add(workshopLight);
 
-  // Workshop light switch
-  const wsSw = addBox(0.08, 0.24, 0.16, 7.6, 1.35, -3.5, whiteMat, false, false);
+  const wsSw = addBox(0.08, 0.24, 0.16, 7.6, 1.35, -3.5, furnMats.ceramic, false, false);
   interactives.push({
     prompt: { id: 'light_workshop', labelAr: 'مفتاح نور الورشة', labelEn: 'Workshop Light', actionType: 'light_workshop', icon: 'lamp', distance: 0 },
     pos: new THREE.Vector3(7.8, 1.3, -3.5),
@@ -552,50 +1065,45 @@ export function buildEgyptianWorld(
     mesh: wsSw,
   });
 
-  // Wooden Repair Workbench (Hero spot in Workshop!)
-  const bench = addBox(1.4, 0.12, 3.4, 13.7, 0.98, -5.0, benchMat, true);
-  addBox(0.12, 0.82, 0.12, 13.1, 0.18, -6.55, darkMetalMat);
-  addBox(0.12, 0.82, 0.12, 14.3, 0.18, -6.55, darkMetalMat);
-  addBox(0.12, 0.82, 0.12, 13.1, 0.18, -3.45, darkMetalMat);
-  addBox(0.12, 0.82, 0.12, 14.3, 0.18, -3.45, darkMetalMat);
+  // Hero Pegboard Workshop Workbench
+  const benchBuilt = buildWorkshopBench(furnMats);
+  benchBuilt.position.set(13.7, 0.18, -5.0);
+  worldGroup.add(benchBuilt);
+  addCollider(13.7, -5.0, 1.42, 3.44);
 
-  // Repair mat on workbench
   const repairMat = new THREE.Mesh(
     new THREE.BoxGeometry(0.95, 0.02, 1.45),
     new THREE.MeshStandardMaterial({ color: 0x164e63, roughness: 0.72 })
   );
-  repairMat.position.set(13.65, 1.11, -5.0);
+  repairMat.position.set(13.65, 1.16, -5.0);
   worldGroup.add(repairMat);
 
-  // Mount for the Hero 3D Vintage Radio!
   const benchRadioMount = new THREE.Group();
-  benchRadioMount.position.set(13.65, 1.39, -5.0);
+  benchRadioMount.position.set(13.65, 1.45, -5.0);
   benchRadioMount.rotation.y = -Math.PI / 2;
   benchRadioMount.scale.setScalar(0.5);
   worldGroup.add(benchRadioMount);
-
-  // Spare parts shelf behind workbench
-  addBox(0.55, 2.1, 2.8, 15.0, 0.18, -5.0, darkMetalMat, true);
-  for (let sy = 0.7; sy <= 1.9; sy += 0.55) {
-    addBox(0.52, 0.05, 2.7, 14.96, sy, -5.0, benchMat, false, false);
-    for (let sz = -6.0; sz <= -4.0; sz += 0.45) {
-      addBox(0.32, 0.22, 0.3, 14.94, sy + 0.05, sz, new THREE.MeshStandardMaterial({ color: sz > -5 ? 0xd97706 : 0x1d4ed8, roughness: 0.5 }), false, false);
-    }
-  }
-
-  // Tool props on bench (screwdriver + multimeter silhouette)
-  const benchMeter = addBox(0.24, 0.06, 0.34, 13.55, 1.1, -6.1, new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 }), false, false);
-  benchMeter.rotation.y = 0.2;
 
   interactives.push({
     prompt: { id: 'workbench', labelAr: 'تربيزة التصليح (الراديو)', labelEn: 'Repair Workbench (Radio)', actionType: 'workbench', icon: 'wrench', distance: 0 },
     pos: new THREE.Vector3(12.9, 1.1, -5.0),
     radius: 2.5,
-    mesh: bench,
+    mesh: benchBuilt,
   });
 
-  // Screw drawers on side wall
-  const drawer = addBox(1.8, 1.0, 0.65, 11.4, 0.18, -8.9, darkMetalMat, true);
+  // Metal rolling workshop stool
+  const stoolGrp = new THREE.Group();
+  const stSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.07, 14), furnMats.steel);
+  stSeat.position.y = 0.56;
+  const stPost = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.48, 8), furnMats.chrome);
+  stPost.position.y = 0.3;
+  const stBase = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.04, 10), furnMats.steel);
+  stBase.position.y = 0.08;
+  stoolGrp.add(stSeat, stPost, stBase);
+  stoolGrp.position.set(12.5, 0.18, -5.1);
+  worldGroup.add(stoolGrp);
+
+  const drawer = addBox(1.8, 1.0, 0.65, 11.4, 0.18, -8.9, archMats.darkMetalMat, true);
   interactives.push({
     prompt: { id: 'parts_drawer', labelAr: 'أدراج قطع الغيار والشنطة', labelEn: 'Parts Drawer & Inventory', actionType: 'parts_drawer', icon: 'cabinet', distance: 0 },
     pos: new THREE.Vector3(11.4, 1.0, -8.2),
@@ -604,92 +1112,73 @@ export function buildEgyptianWorld(
   });
 
   // =========================================================================
-  // 4. STREET SHOPS — COFFEE SHOP (قهوة المعلم) & GROCERY (بقالة البركة) & BAKERY
+  // 5. COFFEE SHOP ("قهوة المعلم"), GROCERY ("بقالة البركة"), BAKERY & FOUL CART
   // =========================================================================
-  // Coffee Shop "قهوة المعلم" (East sidewalk, south of Workshop Z: +1.5 to +9.5)
-  addBox(4.8, 3.6, 8.0, 9.8, 0.16, 5.5, terraMat, true);
-  const ahwaSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 1.1, 4.8),
-    new THREE.MeshStandardMaterial({ map: textures.signAhwa, roughness: 0.45 })
-  );
-  ahwaSign.position.set(7.32, 3.35, 5.5);
-  worldGroup.add(ahwaSign);
-
-  // Striped red/cream awning over ahwa outdoor tables
-  const awning = new THREE.Mesh(
-    new THREE.BoxGeometry(2.6, 0.12, 7.6),
-    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.85 })
-  );
-  awning.position.set(6.2, 2.75, 5.5);
-  awning.rotation.z = -0.18;
-  worldGroup.add(awning);
-
-  // Classic Ahwa outdoor round tables & chairs
-  [3.4, 5.6, 7.8].forEach((tz) => {
-    const tTop = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.05, 16), new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.45, metalness: 0.3 }));
-    tTop.position.set(5.9, 0.9, tz);
-    const tLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.72, 10), darkMetalMat);
-    tLeg.position.set(5.9, 0.52, tz);
-    worldGroup.add(tTop, tLeg);
-    // Two little stools
-    [-0.65, 0.65].forEach((dz) => {
-      addBox(0.38, 0.46, 0.38, 5.9, 0.16, tz + dz, walnutMat, false, false);
-    });
-  });
+  const ahwaGroup = buildCoffeeShop(textures, archMats, windowGlowMeshes);
+  worldGroup.add(ahwaGroup);
+  addCollider(10.6, 5.5, 2.8, 7.6);
   interactives.push({
     prompt: { id: 'ahwa', labelAr: 'قهوة المعلم (اطلب شاي وقهوة)', labelEn: "El-Moallem's Coffee Shop", actionType: 'ahwa', icon: 'coffee', distance: 0 },
-    pos: new THREE.Vector3(5.8, 1.0, 5.5),
-    radius: 3.0,
+    pos: new THREE.Vector3(6.2, 1.0, 5.5),
+    radius: 3.1,
   });
 
-  // Grocery Shop "بقالة البركة" (West sidewalk, south of Home Z: +2.0 to +10.0)
+  // Grocery Shop "بقالة البركة" with awning, corrugated roll shutter, poster & wooden produce crates!
   addBox(5.2, 3.8, 7.6, -10.0, 0.16, 6.0, ochreMat, true);
   const grocSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 1.1, 4.6),
-    new THREE.MeshStandardMaterial({ map: textures.signGrocery, roughness: 0.45 })
+    new THREE.BoxGeometry(0.22, 1.15, 4.7),
+    new THREE.MeshStandardMaterial({ map: textures.signGrocery, roughness: 0.4, emissive: 0x16a34a, emissiveMap: textures.signGrocery, emissiveIntensity: 0.22 })
   );
   grocSign.position.set(-7.32, 3.45, 6.0);
-  worldGroup.add(grocSign);
+  const grocAwning = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 7.2), new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 }));
+  grocAwning.position.set(-6.4, 2.75, 6.0);
+  grocAwning.rotation.z = 0.2;
+  const grocShutter = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.4, 3.2), archMats.corrugatedMat);
+  grocShutter.position.set(-7.34, 1.36, 5.9);
+  const grocPoster = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.2), new THREE.MeshStandardMaterial({ map: textures.posterEgypt, roughness: 0.72 }));
+  grocPoster.rotation.y = Math.PI / 2;
+  grocPoster.position.set(-7.37, 1.75, 3.5);
+  worldGroup.add(grocSign, grocAwning, grocShutter, grocPoster);
+  // Outdoor produce crates with bright tomatoes/oranges
+  [4.8, 5.7, 6.6].forEach((cz, idx) => {
+    const crate = addBox(0.62, 0.36, 0.72, -6.65, 0.16, cz, furnMats.benchOak, false, true);
+    const prod = new THREE.Mesh(
+      new THREE.BoxGeometry(0.54, 0.14, 0.64),
+      new THREE.MeshStandardMaterial({ color: idx === 0 ? 0xdc2626 : idx === 1 ? 0xf97316 : 0x65a30d, roughness: 0.75 })
+    );
+    prod.position.set(-6.65, 0.56, cz);
+    worldGroup.add(prod);
+    void crate;
+  });
   interactives.push({
     prompt: { id: 'grocery', labelAr: 'بقالة البركة (اطلب ده)', labelEn: 'El-Baraka Grocery (Store)', actionType: 'grocery', icon: 'store', distance: 0 },
     pos: new THREE.Vector3(-6.2, 1.0, 6.0),
     radius: 2.9,
   });
 
-  // Bakery "فرن بلدي" next to grocery
-  addBox(5.0, 3.4, 4.2, -10.0, 0.16, -12.8, warmMat, true);
+  // Small Baladi Bakery Kiosk (relocated slightly south beside grocery so Restaurant occupies Z:-13.2 cleanly)
+  addBox(4.0, 3.2, 3.0, -17.6, 0.16, 4.0, warmMat, true);
   const bakSign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.95, 3.4),
-    new THREE.MeshStandardMaterial({ map: textures.signBakery, roughness: 0.5 })
+    new THREE.BoxGeometry(0.2, 0.9, 2.6),
+    new THREE.MeshStandardMaterial({ map: textures.signBakery, roughness: 0.48 })
   );
-  bakSign.position.set(-7.42, 3.1, -12.8);
+  bakSign.position.set(-15.5, 2.9, 4.0);
   worldGroup.add(bakSign);
 
-  // Wooden street vendor cart (عربية فول/فاكهة)
-  const cart = new THREE.Group();
-  const cBody = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 1.85), walnutMat);
-  cBody.position.y = 0.72;
-  const cPot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.36, 14), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.25 }));
-  cPot.position.set(0, 1.28, -0.3);
-  [-0.56, 0.56].forEach((wx) => {
-    const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14), darkMetalMat);
-    wh.rotation.z = Math.PI / 2;
-    wh.position.set(wx, 0.32, 0);
-    cart.add(wh);
-  });
-  cart.add(cBody, cPot);
-  cart.position.set(-4.6, 0.16, 10.6);
-  worldGroup.add(cart);
-  addCollider(-4.6, 10.6, 1.3, 2.0);
+  // Detailed Foul Cart (عربية فول)
+  const cartBuilt = buildFoulCart(textures);
+  cartBuilt.position.set(-4.6, 0.16, 10.6);
+  worldGroup.add(cartBuilt);
+  addCollider(-4.6, 10.6, 1.3, 2.1);
   interactives.push({
     prompt: { id: 'street_vendor', labelAr: 'عربية الفول (أكل سريع)', labelEn: 'Street Foul Cart', actionType: 'street_vendor', icon: 'beans', distance: 0 },
     pos: new THREE.Vector3(-4.2, 0.9, 10.6),
     radius: 2.4,
-    mesh: cart,
+    mesh: cartBuilt,
   });
 
   // =========================================================================
-  // 5. BUYABLE & PLACEABLE FURNITURE ("اطلب ده" real 3D unlocks!)
+  // 6. BUYABLE & PLACEABLE 3D FURNITURE ("اطلب ده" unlocks!)
   // =========================================================================
   const regFurn = (id: string, obj: THREE.Object3D) => {
     obj.visible = false;
@@ -697,29 +1186,18 @@ export function buildEgyptianWorld(
     furnitureMeshes.set(id, obj);
   };
 
-  // Living extra sofa
-  const fSofa = new THREE.Group();
-  const fs1 = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.44, 1.9), new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.78 }));
-  fs1.position.y = 0.22;
-  const fs2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 1.9), new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.85 }));
-  fs2.position.set(-0.33, 0.6, 0);
-  fSofa.add(fs1, fs2);
+  const fSofa = buildSofa(furnMats, furnMats.fabricNavy);
+  fSofa.rotation.y = Math.PI / 2;
   fSofa.position.set(-12.2, 0.18, -3.2);
   regFurn('furn_sofa_classic', fSofa);
 
-  // Leather armchair
-  const fChair = new THREE.Group();
-  const fc1 = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.42, 0.82), new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.45 }));
-  fc1.position.y = 0.21;
-  const fc2 = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.52, 0.2), new THREE.MeshStandardMaterial({ color: 0x6b2410, roughness: 0.5 }));
-  fc2.position.set(0, 0.58, 0.31);
-  fChair.add(fc1, fc2);
+  const fChair = buildSofa(furnMats);
+  fChair.scale.set(0.45, 1, 1);
   fChair.position.set(-8.6, 0.18, -1.8);
   regFurn('furn_armchair', fChair);
 
-  // Floor lamp
   const fLamp = new THREE.Group();
-  const flPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.75, 10), darkMetalMat);
+  const flPole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.045, 1.75, 10), archMats.brassMat);
   flPole.position.y = 0.875;
   const flShade = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 0.38, 16), new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 0.85, roughness: 0.6 }));
   flShade.position.y = 1.78;
@@ -727,73 +1205,66 @@ export function buildEgyptianWorld(
   fLamp.position.set(-8.4, 0.18, -0.9);
   regFurn('furn_lamp_floor', fLamp);
 
-  // Display shelf
   const fShelf = new THREE.Group();
-  const fshMain = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.0, 1.6), walnutMat);
-  fshMain.position.y = 1.0;
-  fShelf.add(fshMain);
+  for (let sy = 0.2; sy <= 1.8; sy += 0.5) {
+    const sh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 1.55), furnMats.walnut);
+    sh.position.y = sy;
+    fShelf.add(sh);
+  }
+  [-0.75, 0.75].forEach((sz) => {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.9, 0.05), furnMats.walnut);
+    side.position.set(0, 0.95, sz);
+    fShelf.add(side);
+  });
   fShelf.position.set(-8.2, 0.18, -7.8);
   regFurn('furn_shelf_decor', fShelf);
 
-  // Kilim rug upgrade
-  const fRug = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.8, 2.9),
-    new THREE.MeshStandardMaterial({ color: 0x991b1b, map: textures.egyptianRug, roughness: 0.9 })
-  );
+  const fRug = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 2.9), new THREE.MeshStandardMaterial({ map: textures.egyptianRug, roughness: 0.92 }));
   fRug.rotation.x = -Math.PI / 2;
   fRug.position.set(-10.2, 0.2, -3.2);
   regFurn('furn_rug_egypt', fRug);
 
-  // Potted plant
   const fPlant = new THREE.Group();
   const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.42, 12), terraMat);
   pot.position.y = 0.21;
-  const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 10), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 }));
-  leaf.position.y = 0.7;
+  const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 1), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.82 }));
+  leaf.position.y = 0.72;
   fPlant.add(pot, leaf);
   fPlant.position.set(-8.3, 0.18, -5.6);
   regFurn('furn_plant', fPlant);
 
-  // Workshop storage cabinet
   const fWsCab = new THREE.Group();
-  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.85, 0.7), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.6 }));
+  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.85, 0.7), furnMats.steel);
   cabBody.position.y = 0.925;
   fWsCab.add(cabBody);
   fWsCab.position.set(14.5, 0.18, -1.7);
   regFurn('furn_ws_cabinet', fWsCab);
 
-  // Workshop LED bench lamp
   const fWsLamp = new THREE.Group();
-  const wArm = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.72, 8), darkMetalMat);
+  const wArm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.72, 8), archMats.darkMetalMat);
   wArm.position.y = 0.36;
   const wHead = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.08, 0.42), new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfbbf24, emissiveIntensity: 1.2 }));
   wHead.position.set(-0.18, 0.72, 0);
   fWsLamp.add(wArm, wHead);
-  fWsLamp.position.set(14.1, 1.1, -4.1);
+  fWsLamp.position.set(14.1, 1.15, -4.1);
   regFurn('furn_ws_lamp', fWsLamp);
 
-  // New Buyable Furniture & Workshop Upgrades
-  const fBedDeluxe = new THREE.Group();
-  const bdBase = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.52, 2.38), new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.45 }));
-  bdBase.position.y = 0.26;
-  const bdBlanket = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.16, 1.4), new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.85 }));
-  bdBlanket.position.set(0, 0.58, -0.35);
-  fBedDeluxe.add(bdBase, bdBlanket);
+  const fBedDeluxe = buildBed(furnMats, 2.15);
   fBedDeluxe.position.set(-14.15, 0.18, -1.25);
   regFurn('furn_bed_deluxe', fBedDeluxe);
 
   const fChairs = new THREE.Group();
   [-1.0, 1.0].forEach((dx) => {
-    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.48, 0.45), walnutMat);
+    const ch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.48, 0.45), furnMats.walnut);
     ch.position.set(-12.2 + dx, 0.42, -6.4);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.45), walnutMat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.52, 0.45), furnMats.walnut);
     back.position.set(-12.2 + dx * 1.18, 0.84, -6.4);
     fChairs.add(ch, back);
   });
   regFurn('furn_dining_table', fChairs);
 
   const fArt = new THREE.Group();
-  const artFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 1.65), new THREE.MeshStandardMaterial({ color: 0xb45309, metalness: 0.5, roughness: 0.35 }));
+  const artFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 1.65), archMats.brassMat);
   const artCanvas = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.85, 1.45), new THREE.MeshStandardMaterial({ map: textures.egyptianRug, roughness: 0.6 }));
   fArt.add(artFrame, artCanvas);
   fArt.position.set(-15.26, 2.05, -4.2);
@@ -802,8 +1273,10 @@ export function buildEgyptianWorld(
   const fToolbox = new THREE.Group();
   const tb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.3, 0.32), new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.55, roughness: 0.35 }));
   tb.position.y = 0.15;
-  fToolbox.add(tb);
-  fToolbox.position.set(13.6, 1.1, -3.7);
+  const tbH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.04), furnMats.chrome);
+  tbH.position.y = 0.32;
+  fToolbox.add(tb, tbH);
+  fToolbox.position.set(13.6, 1.15, -3.7);
   regFurn('furn_ws_toolbox', fToolbox);
 
   const fPsu = new THREE.Group();
@@ -812,163 +1285,149 @@ export function buildEgyptianWorld(
   const psuScreen = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.09, 0.18), new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 0.9 }));
   psuScreen.position.set(-0.22, 0.18, 0);
   fPsu.add(psuBody, psuScreen);
-  fPsu.position.set(13.85, 1.1, -6.0);
+  fPsu.position.set(13.85, 1.15, -6.0);
   regFurn('furn_ws_bench_pro', fPsu);
 
-  // Overhead Egyptian festival string lights across the street
-  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.85 });
-  [-10, -2, 6, 14].forEach((sz) => {
-    for (let i = -3; i <= 3; i++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), bulbMat);
-      const sag = Math.cos((i / 3) * (Math.PI / 2)) * 0.55;
-      b.position.set(i * 2.1, 6.2 - sag, sz);
-      worldGroup.add(b);
-    }
-  });
-
   // =========================================================================
-  // 6. LIVING NEIGHBORS (NPCs) & PASSING EGYPTIAN TRAFFIC
+  // 7. REALISTIC ARTICULATED EGYPTIAN NPCs & PASSING/PARKED VEHICLES
   // =========================================================================
-  const makeNpc = (shirtColor: number, x: number, z: number, zMin: number, zMax: number, speed: number) => {
-    const g = new THREE.Group();
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xb98258, roughness: 0.7 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.85 });
-    const pantMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
-
-    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.75, 0.2), pantMat);
-    leftLeg.position.set(-0.12, 0.375, 0);
-    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.75, 0.2), pantMat);
-    rightLeg.position.set(0.12, 0.375, 0);
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.68, 0.26), shirtMat);
-    torso.position.set(0, 1.09, 0);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), skinMat);
-    head.position.set(0, 1.62, 0);
-    g.add(leftLeg, rightLeg, torso, head);
-    g.position.set(x, 0.16, z);
-    worldGroup.add(g);
-    npcs.push({ group: g, leftLeg, rightLeg, baseX: x, zMin, zMax, dir: 1, speed, phase: Math.random() * 6.28 });
+  const addNpc = (
+    opts: Parameters<typeof createHumanModel>[1],
+    x: number,
+    z: number,
+    zMin: number,
+    zMax: number,
+    speed: number,
+    pose: HumanPose,
+    stationary = false,
+    yaw = 0
+  ) => {
+    const rig = createHumanModel(textures, opts);
+    rig.group.position.set(x, 0.16, z);
+    rig.group.rotation.y = yaw;
+    worldGroup.add(rig.group);
+    npcs.push({ rig, pose, baseX: x, zMin, zMax, dir: 1, speed, phase: Math.random() * 6.28, stationary });
   };
 
-  makeNpc(0x1d4ed8, -5.2, -2, -20, 18, 1.35);
-  makeNpc(0xb45309, 5.1, 4, -18, 18, 1.15);
-  makeNpc(0x047857, -5.6, 12, -16, 20, 1.0);
-  makeNpc(0x7c2d12, 4.9, -10, -22, 16, 1.45);
+  // Walking neighborhood residents in authentic galabeyas & casual clothing
+  addNpc({ outfit: 'galabeya', topColor: 0xe6dfd1, accentColor: 0x92400e, headwear: 'taqiya', faceVariant: 'A', heightScale: 1.02 }, -5.2, -2, -20, 18, 1.32, 'walk');
+  addNpc({ outfit: 'casual', topColor: 0x1e40af, bottomColor: 0x1f2937, headwear: 'hair', faceVariant: 'C', heightScale: 0.98 }, 5.0, 12, -18, 22, 1.18, 'walk');
+  addNpc({ outfit: 'galabeya', topColor: 0x3b5978, accentColor: 0xd6c7ab, headwear: 'bald_sides', faceVariant: 'B', heightScale: 1.0 }, -5.5, 14, -18, 20, 0.95, 'walk');
+  addNpc({ outfit: 'casual', topColor: 0x7c2d12, bottomColor: 0x334155, headwear: 'cap', faceVariant: 'A', heightScale: 1.03 }, 4.9, -12, -22, 16, 1.4, 'walk');
 
-  // Simple composite Egyptian microbus / sedan / parked cars
-  const makeCar = (colorHex: number, x: number, z: number, moving: boolean, dir = 1, speed = 4.5) => {
-    const g = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.55 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.68, 3.8), paint);
-    body.position.y = 0.64;
-    body.castShadow = true;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.62, 1.95), paint);
-    cabin.position.set(0, 1.26, -0.15);
-    const wind = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.48, 2.02), glass);
-    wind.position.set(0, 1.24, -0.15);
-    g.add(body, cabin, wind);
+  // Standing animated Foul Vendor & Ahwa Waiter (talking gestures!)
+  addNpc({ outfit: 'vendor', topColor: 0xf1ece0, accentColor: 0x991b1b, headwear: 'taqiya', faceVariant: 'A' }, -5.45, 10.6, 10.6, 10.6, 0, 'talk', true, Math.PI / 2);
+  addNpc({ outfit: 'waiter', topColor: 0xe5e7eb, accentColor: 0x14532d, headwear: 'hair', faceVariant: 'B' }, 6.75, 5.5, 5.5, 5.5, 0, 'talk', true, -Math.PI / 2);
 
-    // 4 wheels
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.9 });
-    [[-0.86, 1.15], [0.86, 1.15], [-0.86, -1.15], [0.86, -1.15]].forEach(([wx, wz]) => {
-      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 12), wheelMat);
-      w.rotation.z = Math.PI / 2;
-      w.position.set(wx, 0.32, wz);
-      g.add(w);
-    });
+  // Two SEATED patrons drinking tea at "قهوة المعلم" tables!
+  addNpc({ outfit: 'galabeya', topColor: 0xc2b299, accentColor: 0x451a03, headwear: 'taqiya', faceVariant: 'B' }, 6.0, 2.55, 2.55, 2.55, 0, 'sit', true, 0);
+  addNpc({ outfit: 'casual', topColor: 0x0f766e, bottomColor: 0x1e293b, headwear: 'bald_sides', faceVariant: 'C' }, 6.0, 6.24, 6.24, 6.24, 0, 'sit', true, Math.PI);
 
-    // Headlights
-    const hlMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfbbf24, emissiveIntensity: 0.6 });
-    const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), hlMat);
-    hlL.position.set(-0.56, 0.68, dir > 0 ? 1.9 : -1.9);
-    const hlR = hlL.clone();
-    hlR.position.x = 0.56;
-    g.add(hlL, hlR);
+  // Contoured Cairo Taxi, Sedan, Cross-Street Traffic, Parked Car, Tok-Tok & Sidewalk Motorbike
+  const taxi = buildSedanCar(0xfacc15, true);
+  taxi.position.set(-2.0, 0, -18);
+  worldGroup.add(taxi);
+  vehicles.push({ group: taxi, axis: 'z', posMin: -44, posMax: 44, speed: 5.2, baseSpeed: 5.2, dir: 1, halfW: 0.98, halfD: 2.15 });
 
-    g.position.set(x, 0, z);
-    if (dir < 0) g.rotation.y = Math.PI;
-    worldGroup.add(g);
-    if (moving) {
-      vehicles.push({ group: g, zMin: -44, zMax: 44, speed, dir });
-    } else {
-      addCollider(x, z, 1.9, 4.0);
-    }
-  };
+  const blueSedan = buildSedanCar(0x1e3a8a, false);
+  blueSedan.position.set(2.0, 0, 20);
+  blueSedan.rotation.y = Math.PI;
+  worldGroup.add(blueSedan);
+  vehicles.push({ group: blueSedan, axis: 'z', posMin: -44, posMax: 44, speed: 4.5, baseSpeed: 4.5, dir: -1, halfW: 0.98, halfD: 2.15 });
 
-  makeCar(0xd97706, -1.95, -18, true, 1, 5.2);   // Classic taxi amber-yellow
-  makeCar(0x1e40af, 1.95, 22, true, -1, 4.6);    // Blue sedan
-  makeCar(0xe5e7eb, -3.1, -13.5, false, 1, 0);   // Parked white car on edge
+  const crossCar = buildSedanCar(0x0f766e, false);
+  crossCar.position.set(-30, 0, -20.0);
+  crossCar.rotation.y = Math.PI / 2;
+  worldGroup.add(crossCar);
+  vehicles.push({ group: crossCar, axis: 'x', posMin: -44, posMax: 44, speed: 5.4, baseSpeed: 5.4, dir: 1, halfW: 2.15, halfD: 0.98 });
 
-  // Classic Egyptian Tok-Tok / Motorcycle passing through the street
-  const makeTokTok = (x: number, z: number, dir: number, speed: number) => {
-    const g = new THREE.Group();
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.65, 1.85), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }));
-    chassis.position.y = 0.48;
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 1.75), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 }));
-    canopy.position.set(0, 1.48, -0.05);
-    const frontPost = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.68, 0.25), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5 }));
-    frontPost.position.set(0, 1.05, 0.72);
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfbbf24, emissiveIntensity: 1.0 }));
-    hl.position.set(0, 0.75, 0.95);
-    g.add(chassis, canopy, frontPost, hl);
-    g.position.set(x, 0, z);
-    if (dir < 0) g.rotation.y = Math.PI;
-    worldGroup.add(g);
-    vehicles.push({ group: g, zMin: -44, zMax: 44, speed, dir });
-  };
-  makeTokTok(0.45, -8, 1, 6.1);
+  const parkedCar = buildSedanCar(0xe5e7eb, false);
+  parkedCar.position.set(-3.1, 0, -13.5);
+  worldGroup.add(parkedCar);
+  addCollider(-3.1, -13.5, 2.0, 4.3);
 
-  // Standing Street Vendor beside Foul Cart & Ahwa Waiter
-  makeNpc(0x991b1b, -5.5, 10.6, 10.4, 10.8, 0.08);
-  makeNpc(0xf59e0b, 6.6, 5.5, 5.0, 6.2, 0.22);
+  const toktok = buildTokTok();
+  toktok.position.set(-1.95, 0, 4.5);
+  worldGroup.add(toktok);
+  vehicles.push({ group: toktok, axis: 'z', posMin: -44, posMax: 44, speed: 4.8, baseSpeed: 4.8, dir: 1, halfW: 0.72, halfD: 1.1 });
+
+  const bike = buildMotorbike(0xb91c1c);
+  bike.position.set(4.95, 0.16, -9.2);
+  bike.rotation.y = 0.28;
+  worldGroup.add(bike);
+  addCollider(4.95, -9.2, 0.75, 1.55);
+
+  // Glowing 3D Waypoint Beacon (for open-world map navigation!)
+  const waypointBeacon = new THREE.Group();
+  const beaconRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.15, 0.08, 10, 28),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 1.1 })
+  );
+  beaconRing.rotation.x = Math.PI / 2;
+  beaconRing.position.y = 0.25;
+  const beaconBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.45, 26, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide })
+  );
+  beaconBeam.position.y = 13.0;
+  const beaconDiamond = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.52, 0),
+    new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.25 })
+  );
+  beaconDiamond.position.y = 3.2;
+  waypointBeacon.add(beaconRing, beaconBeam, beaconDiamond);
+  waypointBeacon.visible = false;
+  worldGroup.add(waypointBeacon);
 
   // =========================================================================
-  // 7. RAIN WEATHER PARTICLE SYSTEM
+  // 8. RAIN PARTICLES & BALANCED LIGHTING RIG
   // =========================================================================
-  const rainCount = isSoftwareGl ? 300 : 750;
+  const rainCount = isSoftwareGl ? 320 : 820;
   const rainPos = new Float32Array(rainCount * 3);
   for (let i = 0; i < rainCount; i++) {
-    rainPos[i * 3] = (Math.random() - 0.5) * 42;
-    rainPos[i * 3 + 1] = Math.random() * 18;
-    rainPos[i * 3 + 2] = (Math.random() - 0.5) * 42;
+    rainPos[i * 3] = (Math.random() - 0.5) * 44;
+    rainPos[i * 3 + 1] = Math.random() * 19;
+    rainPos[i * 3 + 2] = (Math.random() - 0.5) * 44;
   }
   const rainGeo = new THREE.BufferGeometry();
   rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
   const rainPoints = new THREE.Points(
     rainGeo,
-    new THREE.PointsMaterial({ color: 0x93c5fd, size: 0.14, transparent: true, opacity: 0.65 })
+    new THREE.PointsMaterial({ color: 0x93c5fd, size: 0.13, transparent: true, opacity: 0.65 })
   );
   rainPoints.visible = false;
   worldGroup.add(rainPoints);
 
-  // =========================================================================
-  // 8. LIGHTING RIG (Warm Sun Key + Cool Hemisphere Fill)
-  // =========================================================================
-  const hemiLight = new THREE.HemisphereLight(0xc2dcff, 0x7b5c3e, 0.78);
+  const hemiLight = new THREE.HemisphereLight(0xc4ddff, 0x7a5c3d, 0.82);
   worldGroup.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff0cc, 1.9);
-  sunLight.position.set(16, 28, 12);
+  const sunLight = new THREE.DirectionalLight(0xfff0cc, 2.0);
+  sunLight.position.set(18, 28, 12);
   sunLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
     sunLight.shadow.mapSize.width = 1024;
     sunLight.shadow.mapSize.height = 1024;
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 75;
-    sunLight.shadow.camera.left = -26;
-    sunLight.shadow.camera.right = 26;
-    sunLight.shadow.camera.top = 26;
-    sunLight.shadow.camera.bottom = -26;
+    sunLight.shadow.camera.far = 85;
+    sunLight.shadow.camera.left = -28;
+    sunLight.shadow.camera.right = 28;
+    sunLight.shadow.camera.top = 28;
+    sunLight.shadow.camera.bottom = -28;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.025;
   }
   worldGroup.add(sunLight);
 
-  const skyColor = new THREE.Color();
-  const dayCol = new THREE.Color(0x88b4dc);
-  const sunsetCol = new THREE.Color(0xd98a5f);
-  const nightCol = new THREE.Color(0x0c1b33);
-  const rainCol = new THREE.Color(0x4a5b6e);
+  const skyTop = new THREE.Color();
+  const skyHor = new THREE.Color();
+  const dayTop = new THREE.Color(0x2d69a8);
+  const dayHor = new THREE.Color(0xdcd0be);
+  const sunsetTop = new THREE.Color(0x4a3052);
+  const sunsetHor = new THREE.Color(0xe58a54);
+  const nightTop = new THREE.Color(0x060d1c);
+  const nightHor = new THREE.Color(0x16243d);
+  const rainTop = new THREE.Color(0x36414f);
+  const rainHor = new THREE.Color(0x6b7785);
 
   return {
     worldGroup,
@@ -994,13 +1453,15 @@ export function buildEgyptianWorld(
     vehicles,
     rainPoints,
     benchRadioMount,
+    waypointBeacon,
+    asphaltMat,
     sunLight,
     hemiLight,
     applyLights: (lights: LightStates) => {
       homeLivingLight.intensity = lights.homeLiving ? 2.6 : 0.12;
-      homeBedroomLight.intensity = lights.homeBedroom ? 1.8 : 0.08;
-      homeKitchenLight.intensity = lights.homeKitchen ? 1.9 : 0.08;
-      workshopLight.intensity = lights.workshop ? 2.9 : 0.18;
+      homeBedroomLight.intensity = lights.homeBedroom ? 1.9 : 0.08;
+      homeKitchenLight.intensity = lights.homeKitchen ? 2.0 : 0.08;
+      workshopLight.intensity = lights.workshop ? 3.0 : 0.18;
     },
     applyDoors: (doors: DoorStates, dt: number) => {
       homeDoorPivot.rotation.y = THREE.MathUtils.damp(homeDoorPivot.rotation.y, doors.homeFront ? 1.45 : 0, 6, dt);
@@ -1026,65 +1487,140 @@ export function buildEgyptianWorld(
       const isSunset = (t >= 16.8 && t <= 19.2) || (t >= 5.5 && t <= 7.2);
 
       if (weather === 'rainy') {
-        skyColor.copy(rainCol);
+        skyTop.copy(rainTop);
+        skyHor.copy(rainHor);
         rainPoints.visible = true;
         const arr = rainPoints.geometry.attributes.position as THREE.BufferAttribute;
         for (let i = 0; i < arr.count; i++) {
           let y = arr.getY(i) - 16 * dt;
-          if (y < 0) y = 18;
+          if (y < 0) y = 19;
           arr.setY(i, y);
         }
         arr.needsUpdate = true;
       } else {
         rainPoints.visible = false;
-        if (isNight) skyColor.copy(nightCol);
-        else if (isSunset) skyColor.copy(sunsetCol);
-        else skyColor.copy(dayCol);
+        if (isNight) {
+          skyTop.copy(nightTop);
+          skyHor.copy(nightHor);
+        } else if (isSunset) {
+          skyTop.copy(sunsetTop);
+          skyHor.copy(sunsetHor);
+        } else {
+          skyTop.copy(dayTop);
+          skyHor.copy(dayHor);
+        }
       }
 
       if (weather === 'dusty') {
-        skyColor.lerp(new THREE.Color(0xc4a47a), 0.55);
+        skyHor.lerp(new THREE.Color(0xc8a472), 0.65);
+        skyTop.lerp(new THREE.Color(0xb89c78), 0.45);
       } else if (weather === 'cloudy') {
-        skyColor.lerp(new THREE.Color(0x8899aa), 0.45);
+        skyTop.lerp(new THREE.Color(0x6c7d8f), 0.5);
+        skyHor.lerp(new THREE.Color(0xa6b0ba), 0.5);
       }
 
-      scene.background = skyColor.clone();
+      skyUniforms.uTopColor.value.copy(skyTop);
+      skyUniforms.uHorizonColor.value.copy(skyHor);
+      skyUniforms.uNightAmount.value = isNight ? 1.0 : isSunset ? 0.22 : 0.0;
+      skyUniforms.uCloudCover.value = weather === 'rainy' ? 0.92 : weather === 'cloudy' ? 0.72 : weather === 'dusty' ? 0.48 : 0.34;
+      scene.background = skyHor.clone();
       if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.copy(skyColor);
-        scene.fog.density = weather === 'dusty' ? 0.032 : weather === 'rainy' ? 0.025 : 0.014;
+        scene.fog.color.copy(skyHor);
+        scene.fog.density = weather === 'dusty' ? 0.022 : weather === 'rainy' ? 0.017 : 0.008;
       }
 
-      // Sun arc & intensity
-      const sunAngle = ((t - 6) / 12) * Math.PI;
-      sunLight.position.set(Math.cos(sunAngle) * 28, Math.max(4, Math.sin(sunAngle) * 32), 12);
-      const dayFactor = isNight ? 0.25 : weather === 'rainy' ? 0.55 : isSunset ? 0.85 : 1.0;
-      sunLight.intensity = 1.95 * dayFactor;
-      sunLight.color.setHex(isNight ? 0x6b8fd4 : isSunset ? 0xffa65c : 0xfff0cc);
-      hemiLight.intensity = isNight ? 0.34 : 0.78;
+      // Wet rain road surface reflection upgrade!
+      const isWet = weather === 'rainy';
+      asphaltMat.roughness = THREE.MathUtils.damp(asphaltMat.roughness, isWet ? 0.26 : 0.94, 1.5, dt);
+      asphaltMat.metalness = THREE.MathUtils.damp(asphaltMat.metalness, isWet ? 0.22 : 0.04, 1.5, dt);
 
-      // Street lamps turn on at dusk/night
+      const sunAngle = ((t - 6) / 12) * Math.PI;
+      sunLight.position.set(Math.cos(sunAngle) * 32, Math.max(4, Math.sin(sunAngle) * 36), 14);
+      skyUniforms.uSunDir.value.copy(sunLight.position).normalize();
+      skyUniforms.uSunColor.value.setHex(isNight ? 0x6b8fd4 : isSunset ? 0xffa454 : 0xfff2cc);
+
+      const dayFactor = isNight ? 0.28 : weather === 'rainy' ? 0.58 : isSunset ? 0.88 : 1.0;
+      sunLight.intensity = 2.0 * dayFactor;
+      sunLight.color.setHex(isNight ? 0x6b8fd4 : isSunset ? 0xffa65c : 0xfff0cc);
+      hemiLight.intensity = isNight ? 0.36 : 0.82;
+
       streetLamps.forEach((pl) => {
-        pl.intensity = isNight || weather === 'rainy' ? 3.2 : 0;
+        pl.intensity = isNight || weather === 'rainy' ? 3.5 : 0;
       });
       windowGlowMeshes.forEach((wm) => {
         const m = wm.material as THREE.MeshStandardMaterial;
-        if (m && m.emissive) m.emissiveIntensity = isNight ? 0.95 : 0.1;
+        if (m && m.emissive) m.emissiveIntensity = isNight ? 1.05 : 0.1;
       });
     },
-    updateLivingWorld: (dt: number, elapsed: number) => {
+    updateLivingWorld: (dt: number, elapsed: number, blockedRects: ColliderBox[] = []) => {
+      skyUniforms.uTime.value = elapsed;
+      if (waypointBeacon.visible) {
+        waypointBeacon.children[2].rotation.y = elapsed * 1.8;
+        waypointBeacon.children[2].position.y = 3.2 + Math.sin(elapsed * 3.0) * 0.35;
+      }
+
       npcs.forEach((n) => {
-        n.group.position.z += n.dir * n.speed * dt;
-        if (n.group.position.z > n.zMax) n.dir = -1;
-        if (n.group.position.z < n.zMin) n.dir = 1;
-        n.group.rotation.y = n.dir > 0 ? 0 : Math.PI;
-        const swing = Math.sin(elapsed * 6.5 + n.phase) * 0.42;
-        n.leftLeg.rotation.x = swing;
-        n.rightLeg.rotation.x = -swing;
+        if (!n.stationary) {
+          n.rig.group.position.z += n.dir * n.speed * dt;
+          if (n.rig.group.position.z > n.zMax) n.dir = -1;
+          if (n.rig.group.position.z < n.zMin) n.dir = 1;
+          n.rig.group.rotation.y = n.dir > 0 ? 0 : Math.PI;
+        }
+        n.rig.updatePose(n.pose, elapsed, n.phase);
       });
-      vehicles.forEach((v) => {
-        v.group.position.z += v.dir * v.speed * dt;
-        if (v.dir > 0 && v.group.position.z > v.zMax) v.group.position.z = v.zMin;
-        if (v.dir < 0 && v.group.position.z < v.zMin) v.group.position.z = v.zMax;
+
+      // Traffic AI with obstacle & vehicle-to-vehicle yielding so cars NEVER clip through each other or player!
+      vehicles.forEach((v, idx) => {
+        const step = v.dir * v.baseSpeed * dt;
+        const nx = v.axis === 'x' ? v.group.position.x + step : v.group.position.x;
+        const nz = v.axis === 'z' ? v.group.position.z + step : v.group.position.z;
+        const lookPad = 1.65;
+        let blocked = false;
+
+        // Check against other moving traffic vehicles
+        for (let j = 0; j < vehicles.length; j++) {
+          if (idx === j) continue;
+          const o = vehicles[j];
+          if (
+            Math.abs(nx - o.group.position.x) < v.halfW + o.halfW + (v.axis === 'x' ? lookPad : 0.25) &&
+            Math.abs(nz - o.group.position.z) < v.halfD + o.halfD + (v.axis === 'z' ? lookPad : 0.25)
+          ) {
+            blocked = true;
+            break;
+          }
+        }
+        // Check against dynamic blocked rects (player, owned car, taxi)
+        if (!blocked) {
+          for (let b = 0; b < blockedRects.length; b++) {
+            const r = blockedRects[b];
+            const frontX = v.axis === 'x' ? nx + v.dir * (v.halfW + 1.2) : nx;
+            const frontZ = v.axis === 'z' ? nz + v.dir * (v.halfD + 1.2) : nz;
+            if (
+              frontX + v.halfW > r.minX &&
+              frontX - v.halfW < r.maxX &&
+              frontZ + v.halfD > r.minZ &&
+              frontZ - v.halfD < r.maxZ
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+
+        if (!blocked) {
+          if (v.axis === 'z') {
+            v.group.position.z += step;
+            if (v.dir > 0 && v.group.position.z > v.posMax) v.group.position.z = v.posMin;
+            if (v.dir < 0 && v.group.position.z < v.posMin) v.group.position.z = v.posMax;
+          } else {
+            v.group.position.x += step;
+            if (v.dir > 0 && v.group.position.x > v.posMax) v.group.position.x = v.posMin;
+            if (v.dir < 0 && v.group.position.x < v.posMin) v.group.position.x = v.posMax;
+          }
+          v.speed = v.baseSpeed;
+        } else {
+          v.speed = 0;
+        }
       });
     },
   };

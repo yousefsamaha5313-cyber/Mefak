@@ -16,6 +16,11 @@ import {
   Cloud,
   CloudRain,
   Wind,
+  Car,
+  CarTaxiFront,
+  LogOut,
+  Map as MapIcon,
+  Navigation,
 } from 'lucide-react';
 import {
   CameraView,
@@ -25,6 +30,8 @@ import {
   Language,
   PlayerNeeds,
   PlayerZone,
+  TaxiRideState,
+  WaypointState,
   WeatherType,
 } from '../types';
 import { getWeatherLabel, t } from '../data/i18n';
@@ -43,6 +50,17 @@ interface GameHUDProps {
   muted: boolean;
   interactPrompt: InteractionPrompt | null;
   showTouchJoystick: boolean;
+  isUnlimitedMoney?: boolean;
+  isDriving?: boolean;
+  drivingSpeedKmh?: number;
+  activeVehicleName?: string;
+  taxiRide?: TaxiRideState;
+  waypoint?: WaypointState | null;
+  waypointDistanceM?: number | null;
+  onExitVehicle?: () => void;
+  onBoardTaxi?: () => void;
+  onCancelTaxi?: () => void;
+  onOpenMap?: () => void;
   onJoystickMove: (x: number, y: number) => void;
   onInteract: () => void;
   onOpenCoffee: () => void;
@@ -69,6 +87,17 @@ export function GameHUD({
   muted,
   interactPrompt,
   showTouchJoystick,
+  isUnlimitedMoney,
+  isDriving,
+  drivingSpeedKmh = 0,
+  activeVehicleName,
+  taxiRide,
+  waypoint,
+  waypointDistanceM,
+  onExitVehicle,
+  onBoardTaxi,
+  onCancelTaxi,
+  onOpenMap,
   onJoystickMove,
   onInteract,
   onOpenCoffee,
@@ -84,6 +113,7 @@ export function GameHUD({
   const joyRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
   const activePointer = useRef<number | null>(null);
+  const unlimited = isUnlimitedMoney ?? mode === 'sandbox';
 
   const pad2 = (n: number) => String(Math.floor(n)).padStart(2, '0');
   const zoneLabel =
@@ -93,6 +123,18 @@ export function GameHUD({
       ? t(lang, 'goWorkshop')
       : zone === 'ahwa'
       ? t(lang, 'goAhwa')
+      : zone === 'garage'
+      ? (isRtl ? 'الجراج' : 'Garage')
+      : zone === 'clothing'
+      ? (isRtl ? 'محل الهدوم' : 'Clothing')
+      : zone === 'barber'
+      ? (isRtl ? 'الحلاق' : 'Barber')
+      : zone === 'restaurant'
+      ? (isRtl ? 'المطعم' : 'Restaurant')
+      : zone === 'dealership'
+      ? (isRtl ? 'معرض العربيات' : 'Dealership')
+      : zone === 'parking'
+      ? (isRtl ? 'الباركنج' : 'Parking')
       : t(lang, 'goStreet');
 
   const WeatherIcon =
@@ -153,7 +195,7 @@ export function GameHUD({
         <div className="pointer-events-auto flex flex-col gap-1.5 max-w-[290px]">
           <div className="flex flex-wrap items-center gap-2 bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-3 py-1.5">
             <span className="font-num text-sm font-bold text-[#fbbf24]">
-              {mode === 'sandbox' ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
+              {unlimited ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
             </span>
             <span className="text-white/30">·</span>
             <span className="font-num text-xs text-[#e2e8f0]">
@@ -171,6 +213,52 @@ export function GameHUD({
             <span className="mx-1.5 text-white/30">·</span>
             <span>{objectiveText}</span>
           </div>
+
+          {/* Waypoint Distance Pill */}
+          {waypoint && waypointDistanceM != null && (
+            <div className="inline-flex items-center gap-1.5 self-start bg-[#0f2942]/92 border border-[#22d3ee]/55 rounded-lg px-2.5 py-1 text-[11px] font-bold text-[#67e8f9]">
+              <Navigation className="w-3.5 h-3.5" />
+              <span className="truncate max-w-[160px]">{isRtl ? waypoint.labelAr : waypoint.labelEn}</span>
+              <span className="font-num text-white">{Math.round(waypointDistanceM)}m</span>
+            </div>
+          )}
+
+          {/* Active Taxi Dispatch Banner */}
+          {taxiRide && taxiRide.status !== 'idle' && (
+            <div className="flex flex-col gap-1.5 bg-[#422006]/95 border border-[#facc15]/75 rounded-xl px-3 py-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[#fef08a] font-extrabold">
+                <span className="inline-flex items-center gap-1.5">
+                  <CarTaxiFront className="w-4 h-4" />
+                  {taxiRide.status === 'approaching'
+                    ? (isRtl ? 'التاكسي في طريقه ليك...' : 'Taxi en route...')
+                    : taxiRide.status === 'waiting'
+                    ? (isRtl ? 'التاكسي وصل ومستنيك!' : 'Taxi arrived & waiting!')
+                    : (isRtl ? `رايح إلى ${taxiRide.destNameAr}` : `Riding to ${taxiRide.destNameEn}`)}
+                </span>
+                <span className="font-num">{taxiRide.fareEgp} {t(lang, 'egp')}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {taxiRide.status === 'waiting' && onBoardTaxi && (
+                  <button
+                    type="button"
+                    onClick={onBoardTaxi}
+                    className="flex-1 py-1 rounded-lg bg-[#facc15] text-[#0a1628] font-extrabold cursor-pointer"
+                  >
+                    {isRtl ? 'اركب التاكسي' : 'Board Taxi'}
+                  </button>
+                )}
+                {taxiRide.status !== 'riding' && onCancelTaxi && (
+                  <button
+                    type="button"
+                    onClick={onCancelTaxi}
+                    className="px-2.5 py-1 rounded-lg bg-white/15 text-white font-bold cursor-pointer"
+                  >
+                    {isRtl ? 'إلغاء' : 'Cancel'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Mobile compact 5-needs readout */}
           <div className="flex sm:hidden items-center gap-2 bg-[#0a1628]/88 border border-white/12 rounded-lg px-2 py-1 text-[10px] font-num font-bold">
@@ -298,9 +386,31 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Center-Bottom Context Interact Prompt */}
-        {interactPrompt && (
-          <div className="pointer-events-auto">
+        {/* Center-Bottom Context Interact Prompt OR Driving Speedometer */}
+        <div className="pointer-events-auto flex flex-col items-center gap-2">
+          {isDriving && (
+            <div className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#0a1628]/94 border-2 border-[#22d3ee]/70 shadow-2xl">
+              <Car className="w-4 h-4 text-[#22d3ee]" />
+              <div className="flex flex-col leading-tight">
+                {activeVehicleName && <span className="text-[10px] text-[#94a3b8] font-bold truncate max-w-[120px]">{activeVehicleName}</span>}
+                <span className="font-num text-lg font-extrabold text-white">
+                  {Math.round(Math.abs(drivingSpeedKmh))} <span className="text-[10px] text-[#fbbf24]">km/h</span>
+                </span>
+              </div>
+              {onExitVehicle && (
+                <button
+                  type="button"
+                  onClick={onExitVehicle}
+                  className="px-3 py-1.5 rounded-xl bg-[#ef4444] hover:bg-[#f87171] text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isRtl ? 'انزل' : 'Exit'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {!isDriving && interactPrompt && (
             <button
               type="button"
               onClick={onInteract}
@@ -310,11 +420,22 @@ export function GameHUD({
               <span>{isRtl ? interactPrompt.labelAr : interactPrompt.labelEn}</span>
               <span className="hidden sm:inline font-num text-[11px] opacity-75">[E]</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Right: Quick Action Dock (Phone, Inventory, Otlob Da Store) */}
+        {/* Right: Quick Action Dock (Map, Store, Inventory, Phone) */}
         <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0a1628]/90 border border-[#f5a623]/30 rounded-2xl p-1.5">
+          {onOpenMap && (
+            <button
+              type="button"
+              onClick={onOpenMap}
+              title={isRtl ? 'الخريطة والتاكسي' : 'Map & Taxi'}
+              className="min-h-[44px] px-2.5 rounded-xl bg-[#163056] hover:bg-[#1e3f70] text-[#fef3c7] flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              <MapIcon className="w-4 h-4 text-[#facc15]" />
+              <span className="hidden lg:inline">{isRtl ? 'الخريطة' : 'Map'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenStore}

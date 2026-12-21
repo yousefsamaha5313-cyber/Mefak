@@ -18,6 +18,7 @@ interface StoreModalProps {
   lang: Language;
   mode: GameMode;
   money: number;
+  isUnlimitedMoney?: boolean;
   ownedFurnitureIds: string[];
   onBuy: (item: StoreItemDef, qty: number) => void;
   onClose: () => void;
@@ -27,11 +28,13 @@ export function StoreModal({
   lang,
   mode,
   money,
+  isUnlimitedMoney,
   ownedFurnitureIds,
   onBuy,
   onClose,
 }: StoreModalProps) {
   const isRtl = lang === 'ar-eg';
+  const unlimited = isUnlimitedMoney ?? mode === 'sandbox';
   const [category, setCategory] = useState<StoreCategory>('food');
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
 
@@ -63,7 +66,7 @@ export function StoreModal({
           </div>
           <div className="flex items-center gap-3">
             <span className="font-num text-sm font-bold text-[#fbbf24]">
-              {mode === 'sandbox' ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
+              {unlimited ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
             </span>
             <button
               type="button"
@@ -105,7 +108,7 @@ export function StoreModal({
             const owned = isFurn && ownedFurnitureIds.includes(item.id);
             const qty = isFurn ? 1 : getQty(item.id);
             const total = item.priceEgp * qty;
-            const canAfford = mode === 'sandbox' || money >= total;
+            const canAfford = unlimited || money >= total;
 
             return (
               <div

@@ -12,6 +12,7 @@ interface InventoryModalProps {
   onConsumeItem: (itemId: string) => void;
   onRepairTool: (itemId: string) => void;
   onToggleFurniture: (itemId: string) => void;
+  onDiscardSpoiled?: (itemId: string) => void;
   onClose: () => void;
 }
 
@@ -22,6 +23,7 @@ export function InventoryModal({
   onConsumeItem,
   onRepairTool,
   onToggleFurniture,
+  onDiscardSpoiled,
   onClose,
 }: InventoryModalProps) {
   const isRtl = lang === 'ar-eg';
@@ -95,8 +97,21 @@ export function InventoryModal({
                       <div className="text-sm font-bold text-[#fef3c7] truncate">
                         {isRtl ? def.nameAr : def.nameEn}
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-[#cbd5e1] mt-0.5">
+                      <div className="flex items-center flex-wrap gap-2 text-xs text-[#cbd5e1] mt-0.5">
                         <span>{t(lang, 'qty')}: <span className="font-num text-[#fbbf24]">{entry.quantity}</span></span>
+                        {def.perishable && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded font-num ${
+                              entry.spoiled
+                                ? 'bg-[#7f1d1d] text-[#fecaca]'
+                                : (entry.freshness ?? 100) < 35
+                                ? 'bg-[#78350f] text-[#fde68a]'
+                                : 'bg-[#14532d] text-[#bbf7d0]'
+                            }`}
+                          >
+                            {entry.spoiled ? (isRtl ? 'باظ!' : 'Spoiled') : `${Math.round(entry.freshness ?? 100)}%`}
+                          </span>
+                        )}
                         {cat === 'tools' && (
                           <>
                             <span>·</span>
@@ -123,13 +138,28 @@ export function InventoryModal({
                     </div>
 
                     {(cat === 'drinks' || cat === 'food' || entry.id === 'house_medkit') && (
-                      <button
-                        type="button"
-                        onClick={() => onConsumeItem(entry.id)}
-                        className="min-h-[38px] px-3.5 rounded-lg bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] text-xs font-extrabold cursor-pointer shrink-0"
-                      >
-                        {cat === 'drinks' ? t(lang, 'drinkItem') : cat === 'food' ? t(lang, 'eatItem') : t(lang, 'useItem')}
-                      </button>
+                      entry.spoiled && onDiscardSpoiled ? (
+                        <button
+                          type="button"
+                          onClick={() => onDiscardSpoiled(entry.id)}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#991b1b] hover:bg-[#b91c1c] text-[#fecaca] text-xs font-extrabold cursor-pointer shrink-0"
+                        >
+                          {isRtl ? 'ارمي' : 'Discard'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(entry.spoiled)}
+                          onClick={() => onConsumeItem(entry.id)}
+                          className={`min-h-[38px] px-3.5 rounded-lg text-xs font-extrabold shrink-0 ${
+                            entry.spoiled
+                              ? 'bg-white/10 text-white/35 cursor-not-allowed'
+                              : 'bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] cursor-pointer'
+                          }`}
+                        >
+                          {cat === 'drinks' ? t(lang, 'drinkItem') : cat === 'food' ? t(lang, 'eatItem') : t(lang, 'useItem')}
+                        </button>
+                      )
                     )}
 
                     {cat === 'tools' && dur < 100 && (

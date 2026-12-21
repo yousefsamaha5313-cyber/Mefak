@@ -15,8 +15,7 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
 
   const interactables: THREE.Object3D[] = [];
   const partGroups = new Map<RepairPartId, THREE.Group>();
-  const targetOffsets = new Map<RepairPartId, THREE.Vector3>();
-  const targetRotations = new Map<RepairPartId, number>();
+  const basePositions = new Map<RepairPartId, THREE.Vector3>();
 
   const tagPart = (obj: THREE.Object3D, partId: RepairPartId) => {
     obj.userData.repairPartId = partId;
@@ -28,240 +27,296 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     });
   };
 
-  // Materials
+  // High-fidelity PBR Materials (with normal maps & clearcoat accents)
   const bodyBrownMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2314,
-    roughness: 0.58,
-    metalness: 0.08,
+    color: 0x5c361d,
     map: textures.walnutWood,
+    normalMap: textures.woodNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.48,
+    metalness: 0.08,
   });
   const frontBeigeMat = new THREE.MeshStandardMaterial({
-    color: 0xdccfb4,
-    roughness: 0.62,
-    metalness: 0.04,
+    color: 0xdfd3ba,
+    roughness: 0.56,
+    metalness: 0.06,
   });
   const grilleMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1c1e,
+    color: 0x1e2024,
     map: textures.speakerGrille,
-    roughness: 0.82,
-    metalness: 0.25,
+    normalMap: textures.speakerNormal,
+    normalScale: new THREE.Vector2(1.2, 1.2),
+    roughness: 0.72,
+    metalness: 0.35,
   });
   const silverMat = new THREE.MeshStandardMaterial({
-    color: 0xd4dae0,
-    roughness: 0.22,
-    metalness: 0.92,
+    color: 0xdbe1e8,
+    roughness: 0.18,
+    metalness: 0.94,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a437,
+    roughness: 0.24,
+    metalness: 0.9,
   });
   const darkMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3036,
+    color: 0x262a32,
     roughness: 0.42,
-    metalness: 0.8,
+    metalness: 0.82,
   });
   const dialMat = new THREE.MeshStandardMaterial({
     map: textures.radioDial,
     emissive: 0xf59e0b,
     emissiveIntensity: 0.0,
-    roughness: 0.2,
-    metalness: 0.1,
+    roughness: 0.18,
+    metalness: 0.12,
   });
   const pcbMat = new THREE.MeshStandardMaterial({
     map: textures.pcbBoard,
-    roughness: 0.45,
-    metalness: 0.22,
+    roughness: 0.42,
+    metalness: 0.24,
   });
   const batteryMat = new THREE.MeshStandardMaterial({
     color: 0x1d4ed8,
-    roughness: 0.35,
-    metalness: 0.18,
+    roughness: 0.32,
+    metalness: 0.2,
   });
   const badCapMat = new THREE.MeshStandardMaterial({
     color: 0x291c18,
     roughness: 0.82,
     metalness: 0.2,
-    emissive: 0x5c1a0a,
-    emissiveIntensity: 0.3,
+    emissive: 0x6b1c0a,
+    emissiveIntensity: 0.32,
   });
   const goodCapMat = new THREE.MeshStandardMaterial({
     color: 0x0284c7,
-    roughness: 0.28,
-    metalness: 0.3,
+    roughness: 0.25,
+    metalness: 0.32,
   });
   const backCoverMat = new THREE.MeshStandardMaterial({
-    color: 0x2e1a0e,
-    roughness: 0.65,
+    color: 0x2f1c10,
+    map: textures.walnutWood,
+    roughness: 0.62,
     metalness: 0.05,
   });
   const screwMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.18,
-    metalness: 0.95,
+    color: 0xe5e9f0,
+    roughness: 0.16,
+    metalness: 0.96,
   });
 
-  // Main Hollow-Feel Housing (Front + 4 side walls so interior is genuinely visible!)
+  // Main Hollow Cabinet Dimensions
   const W = 1.65;
   const H = 1.05;
   const D = 0.56;
-  const wallT = 0.06;
+  const wallT = 0.065;
 
-  // Front face panel (facing +Z)
-  const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(W - 0.08, H - 0.08, 0.05), frontBeigeMat);
+  // Front face panel (facing +Z) with bevel trim frame
+  const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(W - 0.09, H - 0.09, 0.05), frontBeigeMat);
   frontPanel.position.set(0, 0, D / 2 - 0.025);
   frontPanel.castShadow = true;
   frontPanel.receiveShadow = true;
   root.add(frontPanel);
 
-  // Outer brown frame walls
-  const topWall = new THREE.Mesh(new THREE.BoxGeometry(W, wallT, D), bodyBrownMat);
-  topWall.position.set(0, H / 2 - wallT / 2, 0);
-  topWall.castShadow = true;
-  root.add(topWall);
+  // Outer beveled walnut cabinet frame (ExtrudeGeometry loop with inner hollow cutout!)
+  const outer = new THREE.Shape();
+  const r = 0.05;
+  outer.moveTo(-W / 2 + r, -H / 2);
+  outer.lineTo(W / 2 - r, -H / 2);
+  outer.quadraticCurveTo(W / 2, -H / 2, W / 2, -H / 2 + r);
+  outer.lineTo(W / 2, H / 2 - r);
+  outer.quadraticCurveTo(W / 2, H / 2, W / 2 - r, H / 2);
+  outer.lineTo(-W / 2 + r, H / 2);
+  outer.quadraticCurveTo(-W / 2, H / 2, -W / 2, H / 2 - r);
+  outer.lineTo(-W / 2, -H / 2 + r);
+  outer.quadraticCurveTo(-W / 2, -H / 2, -W / 2 + r, -H / 2);
 
-  const bottomWall = new THREE.Mesh(new THREE.BoxGeometry(W, wallT, D), bodyBrownMat);
-  bottomWall.position.set(0, -H / 2 + wallT / 2, 0);
-  bottomWall.receiveShadow = true;
-  root.add(bottomWall);
+  const hole = new THREE.Path();
+  hole.moveTo(-W / 2 + wallT, -H / 2 + wallT);
+  hole.lineTo(W / 2 - wallT, -H / 2 + wallT);
+  hole.lineTo(W / 2 - wallT, H / 2 - wallT);
+  hole.lineTo(-W / 2 + wallT, H / 2 - wallT);
+  hole.closePath();
+  outer.holes.push(hole);
 
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, H, D), bodyBrownMat);
-  leftWall.position.set(-W / 2 + wallT / 2, 0, 0);
-  leftWall.castShadow = true;
-  root.add(leftWall);
+  const shellGeo = new THREE.ExtrudeGeometry(outer, {
+    depth: D - 0.04,
+    bevelEnabled: true,
+    bevelThickness: 0.022,
+    bevelSize: 0.018,
+    bevelSegments: 2,
+  });
+  shellGeo.center();
+  const shell = new THREE.Mesh(shellGeo, bodyBrownMat);
+  shell.castShadow = true;
+  shell.receiveShadow = true;
+  root.add(shell);
 
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, H, D), bodyBrownMat);
-  rightWall.position.set(W / 2 - wallT / 2, 0, 0);
-  rightWall.castShadow = true;
-  root.add(rightWall);
+  // 4 rubber chassis feet so radio sits grounded flush
+  [[-0.64, -0.18], [0.64, -0.18], [-0.64, 0.18], [0.64, 0.18]].forEach(([fx, fz]) => {
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.062, 0.045, 12), darkMetalMat);
+    foot.position.set(fx, -H / 2 - 0.025, fz);
+    root.add(foot);
+  });
 
-  // Speaker grille on front panel (left side)
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.72, 0.025), grilleMat);
-  grille.position.set(-0.34, -0.02, D / 2 + 0.008);
-  root.add(grille);
+  // Speaker grille with sculpted brass surround bezel
+  const grilleBezel = new THREE.Mesh(new THREE.BoxGeometry(0.81, 0.77, 0.032), brassMat);
+  grilleBezel.position.set(-0.34, -0.02, D / 2 + 0.005);
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.71, 0.028), grilleMat);
+  grille.position.set(-0.34, -0.02, D / 2 + 0.014);
+  root.add(grilleBezel, grille);
 
-  // Dark frequency dial on front right top
-  const dialFrame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.24, 0.03), darkMetalMat);
+  // Dark frequency dial recessed behind glossy clear glass pane
+  const dialFrame = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.26, 0.035), darkMetalMat);
   dialFrame.position.set(0.4, 0.24, D / 2 + 0.006);
-  root.add(dialFrame);
   const dial = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.18), dialMat);
-  dial.position.set(0.4, 0.24, D / 2 + 0.022);
-  root.add(dial);
+  dial.position.set(0.4, 0.24, D / 2 + 0.025);
+  const dialGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.59, 0.21),
+    new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.14, roughness: 0.06, clearcoat: 1.0 })
+  );
+  dialGlass.position.set(0.4, 0.24, D / 2 + 0.031);
+  root.add(dialFrame, dial, dialGlass);
 
-  // Silver tuning knob & power switch on front
+  // Lathe-turned knurled tuning knob
   const knobGroup = new THREE.Group();
-  const knobCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.1, 0.075, 24), silverMat);
+  const knobPts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.105, 0.0),
+    new THREE.Vector2(0.102, 0.028),
+    new THREE.Vector2(0.088, 0.078),
+    new THREE.Vector2(0.068, 0.086),
+    new THREE.Vector2(0.0, 0.086),
+  ];
+  const knobCyl = new THREE.Mesh(new THREE.LatheGeometry(knobPts, 24), silverMat);
   knobCyl.rotation.x = Math.PI / 2;
-  knobGroup.add(knobCyl);
-  const knobCap = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.085, 20), darkMetalMat);
+  const knobCap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.09, 20), darkMetalMat);
   knobCap.rotation.x = Math.PI / 2;
-  knobGroup.add(knobCap);
-  knobGroup.position.set(0.49, -0.1, D / 2 + 0.03);
+  const knobMarker = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.045, 0.02), brassMat);
+  knobMarker.position.set(0, 0.035, 0.085);
+  knobGroup.add(knobCyl, knobCap, knobMarker);
+  knobGroup.position.set(0.49, -0.1, D / 2 + 0.015);
   root.add(knobGroup);
   partGroups.set('tuning_knob', knobGroup);
   tagPart(knobGroup, 'tuning_knob');
 
+  // Toggle power switch
   const switchGroup = new THREE.Group();
-  const switchBase = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.04), darkMetalMat);
-  const switchToggle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.065), silverMat);
-  switchToggle.position.z = 0.02;
+  const switchBase = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.095, 0.04), darkMetalMat);
+  const switchToggle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.07), silverMat);
+  switchToggle.position.z = 0.025;
   switchGroup.add(switchBase, switchToggle);
   switchGroup.position.set(0.24, -0.1, D / 2 + 0.02);
   root.add(switchGroup);
   partGroups.set('power_switch', switchGroup);
   tagPart(switchGroup, 'power_switch');
 
-  // Silver chrome push buttons row along bottom right
+  // Chrome push-button presets row
   for (let i = 0; i < 4; i++) {
-    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.045), silverMat);
-    btn.position.set(0.22 + i * 0.12, -0.32, D / 2 + 0.02);
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.046, 0.048), silverMat);
+    btn.position.set(0.22 + i * 0.12, -0.32, D / 2 + 0.022);
     root.add(btn);
   }
 
-  // Carry handle on top
-  const handleBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.045, 0.075), darkMetalMat);
-  handleBar.position.set(0, H / 2 + 0.13, 0);
-  const handleL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.07), silverMat);
-  handleL.position.set(-0.44, H / 2 + 0.07, 0);
-  const handleR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.07), silverMat);
-  handleR.position.set(0.44, H / 2 + 0.07, 0);
-  root.add(handleBar, handleL, handleR);
+  // Sculpted tubular carry handle on top
+  const handleCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.46, H / 2 + 0.02, 0),
+    new THREE.Vector3(-0.42, H / 2 + 0.15, 0),
+    new THREE.Vector3(0.42, H / 2 + 0.15, 0),
+    new THREE.Vector3(0.46, H / 2 + 0.02, 0),
+  ]);
+  const handle = new THREE.Mesh(new THREE.TubeGeometry(handleCurve, 18, 0.028, 10, false), darkMetalMat);
+  root.add(handle);
+  [-0.46, 0.46].forEach((hx) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.055, 12), silverMat);
+    post.position.set(hx, H / 2 + 0.028, 0);
+    root.add(post);
+  });
 
-  // Power LED on front top-right
+  // Power LED
   const ledMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
     emissive: 0x22c55e,
     emissiveIntensity: 0,
-    roughness: 0.25,
+    roughness: 0.2,
   });
   const powerLed = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 12), ledMat);
   powerLed.position.set(0.65, 0.39, D / 2 + 0.015);
   root.add(powerLed);
 
-  // Telescopic Chrome Antenna (removable!)
+  // Articulated 3-stage Telescopic Chrome Antenna
   const antennaGroup = new THREE.Group();
-  const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.038, 0.08, 12), silverMat);
-  const antRod1 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.56, 12), silverMat);
-  antRod1.position.y = 0.28;
-  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 12), silverMat);
-  antTip.position.y = 0.57;
-  antennaGroup.add(antBase, antRod1, antTip);
+  const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.08, 12), silverMat);
+  const antRod1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.24, 12), silverMat);
+  antRod1.position.y = 0.14;
+  const antRod2 = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.24, 12), silverMat);
+  antRod2.position.y = 0.36;
+  const antRod3 = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.013, 0.2, 12), silverMat);
+  antRod3.position.y = 0.56;
+  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), silverMat);
+  antTip.position.y = 0.67;
+  antennaGroup.add(antBase, antRod1, antRod2, antRod3, antTip);
   antennaGroup.position.set(-0.66, H / 2 + 0.03, -0.14);
   antennaGroup.rotation.z = 0.18;
   root.add(antennaGroup);
   partGroups.set('antenna', antennaGroup);
-  targetOffsets.set('antenna', new THREE.Vector3());
   tagPart(antennaGroup, 'antenna');
 
-  // INTERIOR — Speaker (left side, facing -Z visible when back cover removed)
+  // INTERIOR — Detailed Speaker Assembly
   const speakerGroup = new THREE.Group();
   const spkFrame = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 24), darkMetalMat);
   spkFrame.rotation.x = Math.PI / 2;
   const spkCone = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.28, 0.09, 24),
-    new THREE.MeshStandardMaterial({ color: 0x202024, roughness: 0.9, metalness: 0.05 })
+    new THREE.CylinderGeometry(0.16, 0.29, 0.1, 24),
+    new THREE.MeshStandardMaterial({ color: 0x1d1d22, roughness: 0.92, metalness: 0.04 })
   );
   spkCone.rotation.x = Math.PI / 2;
-  spkCone.position.z = -0.02;
-  const spkMagnet = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.12, 20), silverMat);
+  spkCone.position.z = -0.025;
+  const spkMagnet = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 20), silverMat);
   spkMagnet.rotation.x = Math.PI / 2;
-  spkMagnet.position.z = -0.08;
+  spkMagnet.position.z = -0.085;
   speakerGroup.add(spkFrame, spkCone, spkMagnet);
   speakerGroup.position.set(-0.34, 0.0, 0.1);
   root.add(speakerGroup);
   partGroups.set('speaker', speakerGroup);
-  targetOffsets.set('speaker', new THREE.Vector3());
   tagPart(speakerGroup, 'speaker');
 
-  // INTERIOR — Green PCB (center-right)
+  // INTERIOR — Richly Populated Green PCB
   const pcbGroup = new THREE.Group();
   const pcbPlate = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.035), pcbMat);
   pcbGroup.add(pcbPlate);
 
-  // Decorative IC chip & small resistors on PCB
-  const ic = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.04), darkMetalMat);
-  ic.position.set(-0.14, 0.1, -0.035);
-  pcbGroup.add(ic);
+  // Audio IC chip + pins + mini transformer + resistors + copper inductor coil
+  const ic = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.095, 0.04), darkMetalMat);
+  ic.position.set(-0.14, 0.11, -0.036);
+  const transformer = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.11), brassMat);
+  transformer.position.set(-0.16, -0.14, -0.07);
+  pcbGroup.add(ic, transformer);
   for (let i = 0; i < 4; i++) {
     const res = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.015, 0.015, 0.09, 8),
+      new THREE.CylinderGeometry(0.015, 0.015, 0.095, 8),
       new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0xd97706 : 0x60a5fa, roughness: 0.5 })
     );
     res.rotation.z = Math.PI / 2;
-    res.position.set(-0.12, -0.14 + i * 0.05, -0.028);
+    res.position.set(0.12, -0.16 + i * 0.055, -0.028);
     pcbGroup.add(res);
   }
   const coil = new THREE.Mesh(
     new THREE.TorusGeometry(0.045, 0.016, 10, 18),
-    new THREE.MeshStandardMaterial({ color: 0xb45309, metalness: 0.85, roughness: 0.25 })
+    new THREE.MeshStandardMaterial({ color: 0xc26d29, metalness: 0.88, roughness: 0.24 })
   );
-  coil.position.set(0.18, -0.14, -0.035);
+  coil.position.set(0.2, -0.02, -0.04);
   pcbGroup.add(coil);
 
-  // HERO Faulty Capacitor (individually clickable, tested with multimeter, replaced with soldering iron!)
+  // HERO Faulty 1000µF Capacitor
   const capGroup = new THREE.Group();
-  const capBody = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.15, 18), badCapMat);
+  const capBody = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.155, 20), badCapMat);
   capBody.rotation.x = Math.PI / 2;
-  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.012, 18), silverMat);
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.014, 20), silverMat);
   capTop.rotation.x = Math.PI / 2;
-  capTop.position.z = -0.078;
+  capTop.position.z = -0.08;
   capGroup.add(capBody, capTop);
-  capGroup.position.set(0.14, 0.12, -0.085);
+  capGroup.position.set(0.14, 0.13, -0.085);
   pcbGroup.add(capGroup);
   partGroups.set('capacitor', capGroup);
   tagPart(capGroup, 'capacitor');
@@ -269,46 +324,38 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
   pcbGroup.position.set(0.32, 0.06, 0.1);
   root.add(pcbGroup);
   partGroups.set('pcb', pcbGroup);
-  targetOffsets.set('pcb', new THREE.Vector3());
   tagPart(pcbGroup, 'pcb');
 
-  // INTERIOR — Blue Battery Pack (bottom right compartment)
+  // INTERIOR — Blue Battery Pack
   const batteryGroup = new THREE.Group();
   const batBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.17, 0.16), batteryMat);
-  const batTermP = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.04, 10), silverMat);
+  const batTermP = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 10), silverMat);
   batTermP.position.set(-0.24, 0.02, 0);
   batTermP.rotation.z = Math.PI / 2;
   const batLabel = new THREE.Mesh(
     new THREE.BoxGeometry(0.28, 0.08, 0.01),
-    new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.45 })
+    new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.4 })
   );
   batLabel.position.set(0, 0.01, -0.085);
   batteryGroup.add(batBody, batTermP, batLabel);
   batteryGroup.position.set(0.34, -0.34, -0.02);
   root.add(batteryGroup);
   partGroups.set('battery', batteryGroup);
-  targetOffsets.set('battery', new THREE.Vector3());
   tagPart(batteryGroup, 'battery');
 
-  // INTERIOR — 3 Curved Wires (Red, Black, Yellow)
-  const makeWire = (
-    partId: 'wire_red' | 'wire_black' | 'wire_yellow',
-    colorHex: number,
-    pts: THREE.Vector3[]
-  ) => {
+  // 3 Curved Wires (Red, Black, Yellow)
+  const makeWire = (partId: 'wire_red' | 'wire_black' | 'wire_yellow', colorHex: number, pts: THREE.Vector3[]) => {
     const grp = new THREE.Group();
     const curve = new THREE.CatmullRomCurve3(pts);
     const tube = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 16, 0.02, 8, false),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.48, metalness: 0.1 })
+      new THREE.TubeGeometry(curve, 18, 0.02, 8, false),
+      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.46, metalness: 0.08 })
     );
     grp.add(tube);
     root.add(grp);
     partGroups.set(partId, grp);
-    targetOffsets.set(partId, new THREE.Vector3());
     tagPart(grp, partId);
   };
-
   makeWire('wire_red', 0xdc2626, [
     new THREE.Vector3(0.14, -0.3, -0.04),
     new THREE.Vector3(0.05, -0.22, -0.16),
@@ -325,42 +372,36 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     new THREE.Vector3(0.16, 0.2, -0.02),
   ]);
 
-  // Back Cover (facing -Z) — only removable after all 4 screws are removed!
+  // Back Cover with molded cooling vents
   const backCoverGroup = new THREE.Group();
-  const backPlate = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, H - 0.1, 0.05), backCoverMat);
-  const ventGroup = new THREE.Group();
+  const backPlate = new THREE.Mesh(new THREE.BoxGeometry(W - 0.11, H - 0.11, 0.05), backCoverMat);
   for (let i = 0; i < 6; i++) {
     const slot = new THREE.Mesh(
       new THREE.BoxGeometry(0.56, 0.025, 0.015),
       new THREE.MeshStandardMaterial({ color: 0x0f0a06, roughness: 0.9 })
     );
     slot.position.set(-0.32, -0.14 + i * 0.075, -0.028);
-    ventGroup.add(slot);
+    backCoverGroup.add(slot);
   }
-  backCoverGroup.add(backPlate, ventGroup);
+  backCoverGroup.add(backPlate);
   backCoverGroup.position.set(0, 0, -D / 2 + 0.025);
   backCoverGroup.castShadow = true;
   root.add(backCoverGroup);
   partGroups.set('back_cover', backCoverGroup);
-  targetOffsets.set('back_cover', new THREE.Vector3());
   tagPart(backCoverGroup, 'back_cover');
 
-  // Battery Compartment Sub-Cover on the back cover
+  // Battery Compartment Sub-Cover
   const batCoverGroup = new THREE.Group();
-  const batCoverMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.54, 0.25, 0.03),
-    new THREE.MeshStandardMaterial({ color: 0x452714, roughness: 0.55 })
-  );
+  const batCoverMesh = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.25, 0.03), backCoverMat);
   const batLatch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.02), darkMetalMat);
   batLatch.position.set(0, 0.09, -0.02);
   batCoverGroup.add(batCoverMesh, batLatch);
   batCoverGroup.position.set(0.34, -0.32, -D / 2 - 0.005);
   root.add(batCoverGroup);
   partGroups.set('battery_cover', batCoverGroup);
-  targetOffsets.set('battery_cover', new THREE.Vector3());
   tagPart(batCoverGroup, 'battery_cover');
 
-  // 4 Individual Corner Steel Screws on Back Cover
+  // 4 Corner Steel Phillips Screws
   const screwPositions: [number, number][] = [
     [-0.68, 0.38],
     [0.68, 0.38],
@@ -372,40 +413,26 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     const sGroup = new THREE.Group();
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.028, 16), screwMat);
     head.rotation.x = Math.PI / 2;
-    const slot1 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.055, 0.012, 0.01),
-      darkMetalMat
-    );
+    const slot1 = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.012, 0.01), darkMetalMat);
     slot1.position.z = -0.015;
-    const slot2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.012, 0.055, 0.01),
-      darkMetalMat
-    );
+    const slot2 = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.055, 0.01), darkMetalMat);
     slot2.position.z = -0.015;
     sGroup.add(head, slot1, slot2);
     sGroup.position.set(sx, sy, -D / 2 - 0.012);
     root.add(sGroup);
     partGroups.set(id, sGroup);
-    targetOffsets.set(id, new THREE.Vector3());
-    targetRotations.set(id, 0);
     tagPart(sGroup, id);
   });
 
-  // Base resting positions for damped animation
-  const basePositions = new Map<RepairPartId, THREE.Vector3>();
-  partGroups.forEach((grp, key) => {
-    basePositions.set(key, grp.position.clone());
-  });
+  partGroups.forEach((grp, key) => basePositions.set(key, grp.position.clone()));
 
-  // Highlighting helper (clean emissive tint, zero GC churn)
+  // Highlight helper
   let highlightedId: RepairPartId | null = null;
   const origEmissive = new Map<THREE.MeshStandardMaterial, { hex: number; intensity: number }>();
-
   const setHighlight = (partId: RepairPartId | null) => {
     if (highlightedId === partId) return;
     if (highlightedId) {
-      const prev = partGroups.get(highlightedId);
-      prev?.traverse((c) => {
+      partGroups.get(highlightedId)?.traverse((c) => {
         const m = c as THREE.Mesh;
         if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
           const saved = origEmissive.get(m.material);
@@ -418,15 +445,11 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     }
     highlightedId = partId;
     if (partId) {
-      const next = partGroups.get(partId);
-      next?.traverse((c) => {
+      partGroups.get(partId)?.traverse((c) => {
         const m = c as THREE.Mesh;
         if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial) {
           if (!origEmissive.has(m.material)) {
-            origEmissive.set(m.material, {
-              hex: m.material.emissive.getHex(),
-              intensity: m.material.emissiveIntensity,
-            });
+            origEmissive.set(m.material, { hex: m.material.emissive.getHex(), intensity: m.material.emissiveIntensity });
           }
           m.material.emissive.setHex(0xf5a623);
           m.material.emissiveIntensity = 0.55;
@@ -437,20 +460,16 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
 
   const applyState = (state: RadioRepairState, dt: number) => {
     const k = 9;
-    // Screws
     state.screwsRemoved.forEach((removed, idx) => {
       const id = `screw_${idx}` as RepairPartId;
       const g = partGroups.get(id)!;
       const base = basePositions.get(id)!;
-      const offZ = removed ? -0.42 : 0;
-      const offY = removed ? -0.32 : 0;
       g.position.x = THREE.MathUtils.damp(g.position.x, base.x, k, dt);
-      g.position.y = THREE.MathUtils.damp(g.position.y, base.y + offY, k, dt);
-      g.position.z = THREE.MathUtils.damp(g.position.z, base.z + offZ, k, dt);
+      g.position.y = THREE.MathUtils.damp(g.position.y, base.y + (removed ? -0.32 : 0), k, dt);
+      g.position.z = THREE.MathUtils.damp(g.position.z, base.z + (removed ? -0.42 : 0), k, dt);
       g.rotation.z = THREE.MathUtils.damp(g.rotation.z, removed ? Math.PI * 3 : 0, k, dt);
     });
 
-    // Back cover lifts cleanly backwards and to the left tray
     const animatePart = (id: RepairPartId, active: boolean, dx: number, dy: number, dz: number) => {
       const g = partGroups.get(id)!;
       const base = basePositions.get(id)!;
@@ -469,12 +488,8 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     animatePart('speaker', state.speakerRemoved, -1.15, 0.3, -0.45);
     animatePart('pcb', state.pcbRemoved, 0.0, 0.58, -0.52);
 
-    // Capacitor swap visual
     capBody.material = state.capacitorReplaced ? goodCapMat : badCapMat;
-
-    // Power-on feedback: warm amber dial + green LED
-    const dialGlow = state.radioPoweredOn ? 1.2 : 0.0;
-    dialMat.emissiveIntensity = THREE.MathUtils.damp(dialMat.emissiveIntensity, dialGlow, 7, dt);
+    dialMat.emissiveIntensity = THREE.MathUtils.damp(dialMat.emissiveIntensity, state.radioPoweredOn ? 1.25 : 0.0, 7, dt);
     ledMat.emissiveIntensity = THREE.MathUtils.damp(ledMat.emissiveIntensity, state.radioPoweredOn ? 2.1 : 0, 7, dt);
     ledMat.color.setHex(state.radioPoweredOn ? 0x4ade80 : 0x334155);
   };

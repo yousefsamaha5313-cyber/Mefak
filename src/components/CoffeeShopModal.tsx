@@ -8,12 +8,14 @@ interface CoffeeShopModalProps {
   lang: Language;
   mode: GameMode;
   money: number;
+  isUnlimitedMoney?: boolean;
   onBuyDrink: (item: StoreItemDef) => void;
   onClose: () => void;
 }
 
-export function CoffeeShopModal({ lang, mode, money, onBuyDrink, onClose }: CoffeeShopModalProps) {
+export function CoffeeShopModal({ lang, mode, money, isUnlimitedMoney, onBuyDrink, onClose }: CoffeeShopModalProps) {
   const isRtl = lang === 'ar-eg';
+  const unlimited = isUnlimitedMoney ?? mode === 'sandbox';
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/65">
@@ -30,7 +32,7 @@ export function CoffeeShopModal({ lang, mode, money, onBuyDrink, onClose }: Coff
           </div>
           <div className="flex items-center gap-3">
             <span className="font-num text-sm font-bold text-[#fbbf24]">
-              {mode === 'sandbox' ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
+              {unlimited ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
             </span>
             <button
               type="button"
@@ -44,7 +46,7 @@ export function CoffeeShopModal({ lang, mode, money, onBuyDrink, onClose }: Coff
 
         <div className="p-4 overflow-y-auto mefak-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">
           {COFFEE_MENU.map((drink) => {
-            const canAfford = mode === 'sandbox' || money >= drink.priceEgp;
+            const canAfford = unlimited || money >= drink.priceEgp;
             return (
               <div
                 key={drink.id}
