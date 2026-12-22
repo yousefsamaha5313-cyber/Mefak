@@ -8,12 +8,16 @@ import {
   GameSettings,
   InteractionPrompt,
   LightStates,
+  MultimeterMode,
+  MultimeterPointId,
+  MultimeterTelemetry,
   OwnedVehicle,
   PlacedFurniture,
   PlayerAppearance,
   PlayerZone,
   RadioRepairState,
   RepairPartId,
+  RepairTool,
   TaxiStatus,
   TurnSignalState,
   VehicleCameraMode,
@@ -30,6 +34,12 @@ import {
   buildSedanCar,
   VehicleRigHandles,
 } from './assets/vehicles';
+import {
+  buildInteractiveMultimeter,
+  evaluateMultimeter,
+  InteractiveMultimeterRig,
+  MULTIMETER_POINT_BY_ID,
+} from './multimeter3D';
 import { buildVintageRadio, VintageRadioRig } from './radioModel';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { buildEgyptianWorld, ColliderBox, WorldHandles } from './worldBuilder';
@@ -49,6 +59,8 @@ export interface EngineCallbacks {
   onExitVehicleComplete?: (vehicleId: string, x: number, z: number) => void;
   onTaxiStatusChange?: (status: TaxiStatus) => void;
   onTaxiArrivedDest?: (fareEgp: number) => void;
+  onMultimeterTelemetry?: (telemetry: MultimeterTelemetry) => void;
+  onMultimeterFaultDiagnosed?: () => void;
 }
 
 export interface EngineSyncState {
@@ -68,6 +80,8 @@ export interface EngineSyncState {
   activeVehicleId: string | null;
   waypoint: WaypointState | null;
   tutorialHighlightParts?: RepairPartId[];
+  activeTool?: RepairTool;
+  multimeterMode?: MultimeterMode;
 }
 
 interface SpawnedVehicleEntry {
@@ -104,6 +118,7 @@ export class MefakEngine {
   private radioRig: VintageRadioRig;
   private workbenchStage: THREE.Group;
   private benchRadio: VintageRadioRig;
+  private multimeterRig: InteractiveMultimeterRig;
   private playerRig: ArticulatedHumanRig;
   private audio: MefakAudioEngine;
   private callbacks: EngineCallbacks;
@@ -117,12 +132,25 @@ export class MefakEngine {
   private keys = new Set<string>();
   private joyVec = { x: 0, y: 0 };
   private draggingLook = false;
+  private panningBench = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private pointerDownPos = { x: 0, y: 0 };
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private pinchPrevDist = 0;
+  private pinchPrevMid = { x: 0, y: 0 };
+  private lastTapAt = 0;
+  private lastTapPart: RepairPartId | null = null;
   private workbenchYaw = Math.PI;
   private workbenchPitch = 0.22;
   private workbenchZoom = 2.65;
+  private workbenchTarget = new THREE.Vector3(0, 0.02, 0);
+  private workbenchTargetGoal = new THREE.Vector3(0, 0.02, 0);
+  private dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.12);
+  private lastDmmSig = '';
+  private continuityBeepTimer = 0;
+  private lastInvalidBeepAt = 0;
+  private currentDmmTelemetry: MultimeterTelemetry | null = null;
   private footstepTimer = 0;
   private lastPromptId: string | null = null;
   private lastZone: PlayerZone = 'street';
@@ -210,7 +238,7 @@ export class MefakEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xdcd0be);
-    this.scene.fog = new THREE.FogExp2(0xdcd0be, 0.008);
+    this.scene.fog = new THREE.FogExp2(0xdcd0be, 0.0022);
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -218,7 +246,7 @@ export class MefakEngine {
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.12, 260);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.12, 620);
 
     this.textures = createProceduralTextures(this.renderer);
     this.world = buildEgyptianWorld(this.textures, this.isSoftwareGl);
@@ -270,14 +298,7 @@ export class MefakEngine {
       sc.position.set(-1.62 + ox, -0.805, 0.38 + (i % 2) * 0.12);
       this.workbenchStage.add(sc);
     });
-    const benchDmm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.88), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38 }));
-    benchDmm.position.set(1.66, -0.8, 0.35);
-    benchDmm.rotation.y = -0.25;
-    const benchDmmDial = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.04, 16), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
-    benchDmmDial.position.set(1.69, -0.71, 0.45);
-    const benchDmmScreen = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.24), new THREE.MeshStandardMaterial({ color: 0x86efac, emissive: 0x22c55e, emissiveIntensity: 0.45 }));
-    benchDmmScreen.position.set(1.61, -0.72, 0.12);
-    benchDmmScreen.rotation.y = -0.25;
+    this.multimeterRig = buildInteractiveMultimeter(this.benchRadio.root, -0.86);
     const spareCapProp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.18, 16), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.28, metalness: 0.32 }));
     spareCapProp.position.set(-1.55, -0.75, 0.48);
 
@@ -289,9 +310,7 @@ export class MefakEngine {
       benchFill,
       trayLip,
       trayBase,
-      benchDmm,
-      benchDmmDial,
-      benchDmmScreen,
+      this.multimeterRig.root,
       spareCapProp,
       this.benchRadio.root
     );
@@ -328,7 +347,7 @@ export class MefakEngine {
 
   private applyQualityShadowScale(settings: GameSettings): void {
     const q = settings.graphicsQuality;
-    const targetFar = settings.drawDistance ?? (q === 'low' ? 160 : q === 'medium' ? 220 : q === 'high' ? 260 : 320);
+    const targetFar = settings.drawDistance ?? (q === 'low' ? 280 : q === 'medium' ? 420 : q === 'high' ? 540 : 680);
     if (this.camera.far !== targetFar) {
       this.camera.far = targetFar;
       this.camera.updateProjectionMatrix();
@@ -467,6 +486,15 @@ export class MefakEngine {
         // Sync externally refueled tank
         this.liveFuel = ov.fuel;
       }
+    }
+    if (next.multimeterMode) {
+      this.multimeterRig.setMode(next.multimeterMode);
+    }
+    if (!next.workbenchActive) {
+      this.multimeterRig.grabbed = null;
+      this.activePointers.clear();
+      this.draggingLook = false;
+      this.panningBench = false;
     }
     this.world.applyLights(next.lights);
     this.world.applyFurniture(next.placedFurniture);
@@ -743,7 +771,85 @@ export class MefakEngine {
   }
 
   public zoomWorkbenchRadio(delta: number): void {
-    this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom + delta, 1.55, 4.1);
+    this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom + delta, 0.62, 4.2);
+  }
+
+  public resetWorkbenchCamera(): void {
+    this.workbenchYaw = Math.PI;
+    this.workbenchPitch = 0.22;
+    this.workbenchZoom = 2.65;
+    this.workbenchTargetGoal.set(0, 0.02, 0);
+  }
+
+  public focusWorkbenchPart(partId: RepairPartId): void {
+    const focusMap: Partial<Record<RepairPartId, [number, number, number]>> = {
+      capacitor: [0.46, 0.19, -0.05],
+      pcb: [0.32, 0.06, -0.02],
+      battery: [0.34, -0.32, -0.05],
+      speaker: [-0.34, 0.0, -0.02],
+      wire_red: [0.12, -0.2, -0.08],
+      wire_black: [0.58, -0.18, -0.08],
+      wire_yellow: [0.02, 0.18, -0.08],
+      screw_0: [-0.68, 0.38, -0.28],
+      screw_1: [0.68, 0.38, -0.28],
+      screw_2: [-0.68, -0.38, -0.28],
+      screw_3: [0.68, -0.38, -0.28],
+      power_switch: [0.24, -0.1, 0.28],
+      tuning_knob: [0.49, -0.1, 0.28],
+    };
+    const p = focusMap[partId];
+    if (!p) return;
+    this.workbenchTargetGoal.set(p[0], p[1], p[2]);
+    this.workbenchZoom = Math.min(this.workbenchZoom, 1.35);
+  }
+
+  public setMultimeterMode(mode: MultimeterMode): void {
+    this.multimeterRig.setMode(mode);
+    this.evaluateAndEmitMultimeter(false, false);
+  }
+
+  public resetMultimeterProbes(): void {
+    this.multimeterRig.resetProbes();
+    this.evaluateAndEmitMultimeter(false, false);
+  }
+
+  private evaluateAndEmitMultimeter(playBeepOnContact: boolean, invalidContact: boolean): void {
+    const mode = this.state.multimeterMode ?? 'dcv';
+    const red = this.multimeterRig.redPinned;
+    const black = this.multimeterRig.blackPinned;
+    const tel = evaluateMultimeter(mode, red, black, this.state.radioRepair, invalidContact);
+    this.currentDmmTelemetry = tel;
+    this.multimeterRig.setActiveDisplay(tel);
+
+    const sig = `${tel.mode}|${tel.reading}|${tel.unit}|${tel.status}|${red ?? ''}|${black ?? ''}`;
+    if (sig !== this.lastDmmSig) {
+      this.lastDmmSig = sig;
+      this.callbacks.onMultimeterTelemetry?.(tel);
+
+      if (playBeepOnContact) {
+        if (tel.status === 'short') {
+          this.audio.playMultimeterBeep('fault');
+        } else if (tel.continuityBeep) {
+          this.audio.playMultimeterBeep('continuity');
+        } else if (tel.status === 'valid' || tel.status === 'single') {
+          this.audio.playMultimeterBeep('contact');
+        }
+      }
+
+      // Auto-diagnose the faulty capacitor when both probes touch cap_pos & cap_neg!
+      const capPair =
+        (red === 'cap_pos' && black === 'cap_neg') || (red === 'cap_neg' && black === 'cap_pos');
+      if (capPair && !this.state.radioRepair.testedWithMultimeter) {
+        this.callbacks.onMultimeterFaultDiagnosed?.();
+      }
+    } else if (invalidContact) {
+      const now = performance.now();
+      if (now - this.lastInvalidBeepAt > 450) {
+        this.lastInvalidBeepAt = now;
+        this.audio.playSfx('error');
+        this.callbacks.onMultimeterTelemetry?.(tel);
+      }
+    }
   }
 
   public triggerNearestInteraction(): void {
@@ -762,9 +868,15 @@ export class MefakEngine {
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+    dom.addEventListener('contextmenu', this.onContextMenu);
     dom.addEventListener('wheel', this.onWheel, { passive: true });
     dom.addEventListener('webglcontextlost', this.onContextLost);
   }
+
+  private onContextMenu = (e: Event) => {
+    if (this.state.workbenchActive) e.preventDefault();
+  };
 
   private onContextLost = (e: Event) => e.preventDefault();
 
@@ -788,6 +900,9 @@ export class MefakEngine {
   private onBlur = () => {
     this.keys.clear();
     this.draggingLook = false;
+    this.panningBench = false;
+    this.multimeterRig.grabbed = null;
+    this.activePointers.clear();
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -812,16 +927,147 @@ export class MefakEngine {
 
   private onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
 
+  private raycastProbe(clientX: number, clientY: number): 'red' | 'black' | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.multimeterRig.probePickables, false);
+    if (hits.length > 0) return (hits[0].object.userData.probeId as 'red' | 'black') || null;
+    return null;
+  }
+
+  private pointerToStageLocal(clientX: number, clientY: number, out: THREE.Vector3): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_pointer, this.camera);
+
+    // 1. Prefer hitting a glowing contact pad ring or radio component directly
+    const padObjs = Array.from(this.multimeterRig.padMeshes.values()).filter((m) => m.visible);
+    const padHits = this.raycaster.intersectObjects(padObjs, false);
+    if (padHits.length > 0) {
+      out.copy(padHits[0].point);
+      this.workbenchStage.worldToLocal(out);
+      return true;
+    }
+    const radioHits = this.raycaster.intersectObjects(this.benchRadio.interactables, false);
+    if (radioHits.length > 0) {
+      out.copy(radioHits[0].point);
+      this.workbenchStage.worldToLocal(out);
+      return true;
+    }
+
+    // 2. Fallback: project onto camera-facing plane through the radio back surface
+    const normal = new THREE.Vector3();
+    this.camera.getWorldDirection(normal).negate();
+    this.dragPlane.setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(0, 68.02, -0.1));
+    if (this.raycaster.ray.intersectPlane(this.dragPlane, out)) {
+      this.workbenchStage.worldToLocal(out);
+      out.x = THREE.MathUtils.clamp(out.x, -1.9, 1.9);
+      out.y = THREE.MathUtils.clamp(out.y, -0.84, 0.85);
+      out.z = THREE.MathUtils.clamp(out.z, -1.1, 0.9);
+      return true;
+    }
+    return false;
+  }
+
   private onPointerDown = (e: PointerEvent) => {
     this.audio.unlock();
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two-finger pinch zoom / pan on repair workbench
+    if (this.state.workbenchActive && this.activePointers.size === 2) {
+      this.draggingLook = false;
+      this.panningBench = false;
+      this.multimeterRig.grabbed = null;
+      const pts = Array.from(this.activePointers.values());
+      this.pinchPrevDist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      this.pinchPrevMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      return;
+    }
+
+    // Multimeter physical probe grabbing
+    if (this.state.workbenchActive && this.state.activeTool === 'multimeter' && e.button === 0 && !e.shiftKey) {
+      const hitProbe = this.raycastProbe(e.clientX, e.clientY);
+      if (hitProbe) {
+        this.multimeterRig.grabbed = hitProbe;
+        // Unpin immediately so player can pull the probe freely away
+        if (hitProbe === 'red') this.multimeterRig.redPinned = null;
+        else this.multimeterRig.blackPinned = null;
+        this.draggingLook = false;
+        this.renderer.domElement.style.cursor = 'grabbing';
+        const pLocal = new THREE.Vector3();
+        if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+          this.multimeterRig.setProbeWorldPos(hitProbe, pLocal);
+        }
+        return;
+      }
+    }
+
     this.draggingLook = true;
+    this.panningBench = this.state.workbenchActive && (e.button === 2 || e.button === 1 || e.shiftKey);
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
     if (this.state.screen !== 'playing') return;
+
+    // 1. Two-finger pinch zoom & pan on workbench
+    if (this.state.workbenchActive && this.activePointers.size === 2) {
+      const pts = Array.from(this.activePointers.values());
+      const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      if (this.pinchPrevDist > 0) {
+        const ratio = this.pinchPrevDist / dist;
+        this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom * ratio, 0.62, 4.2);
+      }
+      const dx = mid.x - this.pinchPrevMid.x;
+      const dy = mid.y - this.pinchPrevMid.y;
+      this.applyWorkbenchPan(dx, dy);
+      this.pinchPrevDist = dist;
+      this.pinchPrevMid = mid;
+      return;
+    }
+
+    // 2. Active multimeter probe dragging with live auto-detection when tip touches a valid pad!
+    if (this.state.workbenchActive && this.multimeterRig.grabbed) {
+      const probe = this.multimeterRig.grabbed;
+      const pLocal = new THREE.Vector3();
+      if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+        const nearPad = this.multimeterRig.getNearestPad(pLocal, this.state.radioRepair, 0.16);
+        if (nearPad) {
+          const def = MULTIMETER_POINT_BY_ID[nearPad];
+          const snapPos = def.localPos.clone().add(this.benchRadio.root.position);
+          snapPos.z -= 0.01;
+          this.multimeterRig.setProbeWorldPos(probe, snapPos);
+          // Preview live reading right on contact (no button needed!)
+          const previewRed = probe === 'red' ? nearPad : this.multimeterRig.redPinned;
+          const previewBlack = probe === 'black' ? nearPad : this.multimeterRig.blackPinned;
+          const tel = evaluateMultimeter(this.state.multimeterMode ?? 'dcv', previewRed, previewBlack, this.state.radioRepair);
+          this.multimeterRig.setActiveDisplay(tel);
+          if (tel.continuityBeep) {
+            this.continuityBeepTimer = 0.05;
+          }
+          if (this.currentDmmTelemetry?.redPoint !== previewRed || this.currentDmmTelemetry?.blackPoint !== previewBlack) {
+            this.currentDmmTelemetry = tel;
+            this.callbacks.onMultimeterTelemetry?.(tel);
+            if (tel.status === 'short') this.audio.playMultimeterBeep('fault');
+            else if (tel.continuityBeep) this.audio.playMultimeterBeep('continuity');
+            else this.audio.playMultimeterBeep('contact');
+          }
+        } else {
+          this.multimeterRig.setProbeWorldPos(probe, pLocal);
+        }
+      }
+      return;
+    }
+
     if (this.draggingLook) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -829,8 +1075,12 @@ export class MefakEngine {
       this.lastPointerY = e.clientY;
       const sens = 0.0045 * this.state.settings.cameraSensitivity;
       if (this.state.workbenchActive) {
-        this.workbenchYaw -= dx * sens * 1.4;
-        this.workbenchPitch = THREE.MathUtils.clamp(this.workbenchPitch + dy * sens * 1.1, -0.55, 0.95);
+        if (this.panningBench) {
+          this.applyWorkbenchPan(dx, dy);
+        } else {
+          this.workbenchYaw -= dx * sens * 1.4;
+          this.workbenchPitch = THREE.MathUtils.clamp(this.workbenchPitch + dy * sens * 1.1, -0.35, 1.05);
+        }
       } else {
         this.playerYaw -= dx * sens;
         this.playerPitch = THREE.MathUtils.clamp(this.playerPitch - dy * sens, -0.68, 0.65);
@@ -841,6 +1091,13 @@ export class MefakEngine {
       const now = performance.now();
       if (now - this.lastHoverCheck > 60) {
         this.lastHoverCheck = now;
+        if (this.state.activeTool === 'multimeter') {
+          const hp = this.raycastProbe(e.clientX, e.clientY);
+          if (hp) {
+            this.renderer.domElement.style.cursor = 'grab';
+            return;
+          }
+        }
         const hit = this.raycastRadio(e.clientX, e.clientY);
         if (hit !== this.hoveredPart) {
           this.hoveredPart = hit;
@@ -852,19 +1109,68 @@ export class MefakEngine {
     }
   };
 
+  private applyWorkbenchPan(dx: number, dy: number): void {
+    const scale = this.workbenchZoom * 0.0018;
+    _right.set(Math.cos(this.workbenchYaw), 0, -Math.sin(this.workbenchYaw));
+    this.workbenchTargetGoal.x = THREE.MathUtils.clamp(this.workbenchTargetGoal.x - _right.x * dx * scale, -1.25, 1.25);
+    this.workbenchTargetGoal.z = THREE.MathUtils.clamp(this.workbenchTargetGoal.z - _right.z * dx * scale, -0.65, 0.65);
+    this.workbenchTargetGoal.y = THREE.MathUtils.clamp(this.workbenchTargetGoal.y + dy * scale, -0.68, 0.78);
+  }
+
   private onPointerUp = (e: PointerEvent) => {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.pinchPrevDist = 0;
+    }
+
+    // Release multimeter probe: pin on valid pad, or return smoothly to cradle!
+    if (this.multimeterRig.grabbed) {
+      const probe = this.multimeterRig.grabbed;
+      this.multimeterRig.grabbed = null;
+      this.renderer.domElement.style.cursor = 'grab';
+      const pLocal = new THREE.Vector3();
+      if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+        const pad = this.multimeterRig.getNearestPad(pLocal, this.state.radioRepair, 0.21);
+        if (pad) {
+          this.multimeterRig.pinProbeToPad(probe, pad);
+          this.evaluateAndEmitMultimeter(true, false);
+          return;
+        }
+        // Check if player dropped tip directly onto non-conductive radio plastic/body
+        const hitRadio = this.raycastRadio(e.clientX, e.clientY);
+        this.multimeterRig.pinProbeToPad(probe, null);
+        this.evaluateAndEmitMultimeter(false, Boolean(hitRadio));
+        return;
+      }
+      this.multimeterRig.pinProbeToPad(probe, null);
+      this.evaluateAndEmitMultimeter(false, false);
+      return;
+    }
+
     if (!this.draggingLook) return;
     this.draggingLook = false;
+    this.panningBench = false;
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (this.state.workbenchActive && dist < 9) {
       const hit = this.raycastRadio(e.clientX, e.clientY);
-      if (hit) this.callbacks.onRepairPartClick(hit);
+      if (hit) {
+        const now = performance.now();
+        // Double-tap / double-click focuses smoothly on that exact component
+        if (this.lastTapPart === hit && now - this.lastTapAt < 320) {
+          this.focusWorkbenchPart(hit);
+          this.lastTapPart = null;
+        } else {
+          this.lastTapPart = hit;
+          this.lastTapAt = now;
+        }
+        this.callbacks.onRepairPartClick(hit);
+      }
     }
   };
 
   private onWheel = (e: WheelEvent) => {
     if (this.state.workbenchActive) {
-      this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom + e.deltaY * 0.0018, 1.55, 4.1);
+      this.workbenchZoom = THREE.MathUtils.clamp(this.workbenchZoom + e.deltaY * 0.0016, 0.62, 4.2);
     }
   };
 
@@ -902,7 +1208,7 @@ export class MefakEngine {
   }
 
   private collidesStatic(nx: number, nz: number, pad = 0.42): boolean {
-    if (nx < -38.0 || nx > 38.0 || nz < -38.0 || nz > 38.0) return true;
+    if (nx < -312.0 || nx > 312.0 || nz < -312.0 || nz > 312.0) return true;
     for (let i = 0; i < this.world.colliders.length; i++) {
       const c = this.world.colliders[i];
       if (nx + pad > c.minX && nx - pad < c.maxX && nz + pad > c.minZ && nz - pad < c.maxZ) return true;
@@ -1085,7 +1391,7 @@ export class MefakEngine {
       });
     });
 
-    this.world.updateLivingWorld(dt, this.elapsed, blocked);
+    this.world.updateLivingWorld(dt, this.elapsed, blocked, this.playerPos.x, this.playerPos.z);
     this.world.applyDoors(this.state.doors, dt);
     this.world.applyTimeAndWeather(this.state.hour, this.state.minute, this.state.weather, dt, this.scene);
     this.radioRig.applyState(this.state.radioRepair, dt);
@@ -1097,22 +1403,53 @@ export class MefakEngine {
     this.audio.tick(dt, this.state.screen === 'playing');
 
     if (this.state.screen === 'title') {
+      if (this.camera.near !== 0.12) {
+        this.camera.near = 0.12;
+        this.camera.updateProjectionMatrix();
+      }
       const t = this.elapsed * 0.13;
       this.playerRig.group.visible = false;
       this.camera.position.set(Math.sin(t) * 3.4, 3.65 + Math.sin(t * 0.7) * 0.45, 16.5 + Math.cos(t) * 4.5);
       this.camera.lookAt(0, 2.35, -4.5);
     } else if (this.state.workbenchActive) {
       this.playerRig.group.visible = false;
-      const center = _vec3.set(0, 68.02, 0);
+      // Tighter near plane during close-up repair inspection so tiny screws/wires never clip!
+      if (this.camera.near !== 0.04) {
+        this.camera.near = 0.04;
+        this.camera.updateProjectionMatrix();
+      }
+      this.workbenchTarget.lerp(this.workbenchTargetGoal, 1 - Math.exp(-10 * dt));
+      const center = _vec3.set(
+        this.workbenchTarget.x,
+        68 + this.workbenchTarget.y,
+        this.workbenchTarget.z
+      );
       const r = this.workbenchZoom;
       const targetX = center.x + Math.sin(this.workbenchYaw) * Math.cos(this.workbenchPitch) * r;
-      const targetY = center.y + Math.sin(this.workbenchPitch) * r;
+      // Anti-clipping clamp: never allow camera beneath workbench desk/mat surface
+      const targetY = Math.max(67.34, center.y + Math.sin(this.workbenchPitch) * r);
       const targetZ = center.z + Math.cos(this.workbenchYaw) * Math.cos(this.workbenchPitch) * r;
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, 10, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 10, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, 10, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, targetX, 11, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetY, 11, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, targetZ, 11, dt);
       this.camera.lookAt(center);
+
+      // Update sculpted 3D multimeter, flexible probe wires & glowing contact pads
+      this.multimeterRig.update(dt, this.elapsed, this.state.activeTool === 'multimeter', this.state.radioRepair);
+
+      // Periodic realistic continuity beep while both probes hold a shorted/continuous path
+      if (this.currentDmmTelemetry?.continuityBeep && this.state.activeTool === 'multimeter') {
+        this.continuityBeepTimer -= dt;
+        if (this.continuityBeepTimer <= 0) {
+          this.continuityBeepTimer = 0.34;
+          this.audio.playMultimeterBeep(this.currentDmmTelemetry.status === 'short' ? 'fault' : 'continuity');
+        }
+      }
     } else if (this.taxiSim && this.taxiSim.status === 'riding') {
+      if (this.camera.near !== 0.12) {
+        this.camera.near = 0.12;
+        this.camera.updateProjectionMatrix();
+      }
       this.playerRig.group.visible = false;
       this.updateTaxi(dt);
     } else if (this.state.activeVehicleId) {
@@ -1512,10 +1849,13 @@ export class MefakEngine {
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.audio.updateEngineSound(null, false, 0);
+    this.multimeterRig.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

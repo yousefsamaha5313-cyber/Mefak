@@ -18,11 +18,23 @@ import {
   X,
   ZoomIn,
   ZoomOut,
+  Crosshair,
 } from 'lucide-react';
 import { t } from '../data/i18n';
 import { isRadioReassembled } from '../data/repairs';
 import { FirstRepairTutorialStep } from '../data/tutorials';
-import { InventoryItem, Language, RadioRepairState, RepairJob, RepairPartId, RepairTool, ToolTutorialId } from '../types';
+import {
+  InventoryItem,
+  Language,
+  MultimeterMode,
+  MultimeterTelemetry,
+  RadioRepairState,
+  RepairJob,
+  RepairPartId,
+  RepairTool,
+  ToolTutorialId,
+} from '../types';
+import { MULTIMETER_MODES } from '../game/multimeter3D';
 
 interface RepairWorkbenchHUDProps {
   lang: Language;
@@ -32,6 +44,8 @@ interface RepairWorkbenchHUDProps {
   hoveredPart: RepairPartId | null;
   inventory: InventoryItem[];
   multimeterReading: string;
+  multimeterMode: MultimeterMode;
+  multimeterTelemetry: MultimeterTelemetry | null;
   feedbackMsg: string;
   isFirstRepairTutorial: boolean;
   tutorialStep: FirstRepairTutorialStep | null;
@@ -44,6 +58,9 @@ interface RepairWorkbenchHUDProps {
   onFlip: () => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
+  onResetCamera?: () => void;
+  onSetMultimeterMode?: (mode: MultimeterMode) => void;
+  onResetProbes?: () => void;
   onTestPower: () => void;
   onCompleteJob: () => void;
   onOpenTutorial?: (toolId?: ToolTutorialId) => void;
@@ -77,6 +94,8 @@ export function RepairWorkbenchHUD({
   hoveredPart,
   inventory,
   multimeterReading,
+  multimeterMode,
+  multimeterTelemetry,
   feedbackMsg,
   isFirstRepairTutorial,
   tutorialStep,
@@ -89,6 +108,9 @@ export function RepairWorkbenchHUD({
   onFlip,
   onZoomIn,
   onZoomOut,
+  onResetCamera,
+  onSetMultimeterMode,
+  onResetProbes,
   onTestPower,
   onCompleteJob,
   onOpenTutorial,
@@ -273,12 +295,73 @@ export function RepairWorkbenchHUD({
           )}
         </div>
 
-        {/* Top End: Live Multimeter Readout + Radio Controls */}
+        {/* Top End: Live Multimeter Readout + Camera & Radio Controls */}
         <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-          <div className="bg-[#0a1628]/92 border border-[#f5a623]/40 rounded-xl px-3 py-2 flex items-center gap-3">
-            <div className="text-[10px] font-bold text-[#cbd5e1]">DMM</div>
-            <div className="font-num text-sm font-bold text-[#4ade80]">{multimeterReading}</div>
+          <div className="bg-[#0a1628]/92 border border-[#f5a623]/40 rounded-xl px-3 py-1.5 flex items-center gap-2.5">
+            <div className="text-[10px] font-bold text-[#cbd5e1] flex flex-col leading-tight">
+              <span>DMM</span>
+              <span className="text-[9px] text-[#facc15] font-num">
+                {MULTIMETER_MODES.find((m) => m.id === multimeterMode)?.shortLabel ?? 'DC V'}
+              </span>
+            </div>
+            <div
+              className={`font-num text-sm font-bold ${
+                multimeterTelemetry?.status === 'short'
+                  ? 'text-[#f87171]'
+                  : multimeterTelemetry?.status === 'invalid'
+                  ? 'text-[#fbbf24]'
+                  : 'text-[#4ade80]'
+              }`}
+            >
+              {multimeterTelemetry
+                ? `${multimeterTelemetry.reading} ${multimeterTelemetry.unit}`
+                : multimeterReading}
+            </div>
           </div>
+
+          {activeTool === 'multimeter' && (
+            <div className="bg-[#0a1628]/95 border border-[#eab308]/55 rounded-xl p-1.5 flex flex-col gap-1 max-w-[310px]">
+              <div className="flex items-center gap-1 flex-wrap justify-end">
+                {MULTIMETER_MODES.map((m) => {
+                  const active = multimeterMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSetMultimeterMode?.(m.id)}
+                      className={`px-2 py-1 rounded-lg font-num text-[11px] font-extrabold cursor-pointer border transition-colors ${
+                        active
+                          ? 'bg-[#eab308] text-[#0a1628] border-[#fef08a]'
+                          : 'bg-[#142742] text-[#e2e8f0] border-white/10 hover:border-[#eab308]/60'
+                      }`}
+                    >
+                      {m.shortLabel}
+                    </button>
+                  );
+                })}
+                {onResetProbes && (
+                  <button
+                    type="button"
+                    onClick={onResetProbes}
+                    title={isRtl ? 'رجّع السلكين' : 'Reset Probes'}
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold bg-[#1e293b] text-[#cbd5e1] border border-white/15 hover:border-[#f5a623] cursor-pointer"
+                  >
+                    {isRtl ? 'رجّع الأسلاك' : 'Reset'}
+                  </button>
+                )}
+              </div>
+              <div className="text-[10px] leading-snug text-[#fde68a] text-center px-1">
+                {multimeterTelemetry
+                  ? isRtl
+                    ? multimeterTelemetry.hintAr
+                    : multimeterTelemetry.hintEn
+                  : isRtl
+                  ? 'اسحب السلك الأحمر (+) والأسود (-) على النقط النحاسية'
+                  : 'Drag Red (+) & Black (-) probes onto glowing metal pads'}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
             {onZoomOut && (
               <button
@@ -298,6 +381,16 @@ export function RepairWorkbenchHUD({
                 className="w-9 h-9 rounded-xl bg-[#0a1628]/90 border border-white/15 flex items-center justify-center text-[#fef3c7] hover:border-[#f5a623] cursor-pointer"
               >
                 <ZoomIn className="w-4 h-4" />
+              </button>
+            )}
+            {onResetCamera && (
+              <button
+                type="button"
+                onClick={onResetCamera}
+                title={isRtl ? 'إعادة الكاميرا' : 'Reset Camera'}
+                className="w-9 h-9 rounded-xl bg-[#0a1628]/90 border border-white/15 flex items-center justify-center text-[#fef3c7] hover:border-[#f5a623] cursor-pointer"
+              >
+                <Crosshair className="w-4 h-4" />
               </button>
             )}
             <button

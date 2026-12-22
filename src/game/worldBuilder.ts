@@ -21,6 +21,7 @@ import {
   buildWorkshopBench,
   createHomeFurnitureMats,
 } from './assets/furniture';
+import { buildIsmailiaCityExpansion } from './cityExpansion';
 
 export interface ColliderBox {
   minX: number;
@@ -92,7 +93,7 @@ export interface WorldHandles {
   applyDoors: (doors: DoorStates, dt: number) => void;
   applyFurniture: (placed: PlacedFurniture[]) => void;
   applyTimeAndWeather: (hour: number, minute: number, weather: WeatherType, dt: number, scene: THREE.Scene) => void;
-  updateLivingWorld: (dt: number, elapsed: number, blockedRects?: ColliderBox[]) => void;
+  updateLivingWorld: (dt: number, elapsed: number, blockedRects?: ColliderBox[], playerX?: number, playerZ?: number) => void;
   setGraphicsOverrides?: (opts: { cloudQuality?: 'low' | 'high'; reflectionsEnabled?: boolean }) => void;
 }
 
@@ -226,7 +227,7 @@ export function buildEgyptianWorld(
   };
   let reflectionsEnabled = true;
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(165, 36, 24),
+    new THREE.SphereGeometry(580, 36, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -1564,6 +1565,16 @@ export function buildEgyptianWorld(
   const rainTop = new THREE.Color(0x36414f);
   const rainHor = new THREE.Color(0x6b7785);
 
+  // Attach modular Ismailia-scale open-world city expansion with LOD chunk culling
+  const cityExpansion = buildIsmailiaCityExpansion(
+    textures,
+    asphaltMat,
+    colliders,
+    interactives,
+    vehicles
+  );
+  worldGroup.add(cityExpansion.expansionGroup);
+
   return {
     worldGroup,
     colliders,
@@ -1661,7 +1672,7 @@ export function buildEgyptianWorld(
       scene.background = skyHor.clone();
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.copy(skyHor);
-        scene.fog.density = weather === 'dusty' ? 0.022 : weather === 'rainy' ? 0.017 : 0.008;
+        scene.fog.density = weather === 'dusty' ? 0.011 : weather === 'rainy' ? 0.0085 : 0.0022;
       }
 
       // Wet rain road surface reflection upgrade (honors reflectionsEnabled override)
@@ -1691,8 +1702,9 @@ export function buildEgyptianWorld(
         if (m && m.emissive) m.emissiveIntensity = isNight ? 1.05 : 0.1;
       });
     },
-    updateLivingWorld: (dt: number, elapsed: number, blockedRects: ColliderBox[] = []) => {
+    updateLivingWorld: (dt: number, elapsed: number, blockedRects: ColliderBox[] = [], playerX = 0, playerZ = 0) => {
       skyUniforms.uTime.value = elapsed;
+      cityExpansion.update(dt, elapsed, playerX, playerZ);
       if (waypointBeacon.visible) {
         waypointBeacon.children[2].rotation.y = elapsed * 1.8;
         waypointBeacon.children[2].position.y = 3.2 + Math.sin(elapsed * 3.0) * 0.35;

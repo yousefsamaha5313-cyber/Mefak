@@ -15,6 +15,11 @@ import {
   Car,
   CarTaxiFront,
   BookOpen,
+  Home,
+  Tag,
+  Store,
+  Building2,
+  Wallet,
 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { getTimeOfDayLabel, getWeatherLabel, t } from '../data/i18n';
@@ -46,6 +51,11 @@ interface PhoneModalProps {
   onOpenInventory: () => void;
   onOpenVehicles: () => void;
   onOpenMapTaxi: () => void;
+  onOpenBuyAny?: () => void;
+  onOpenSellAny?: () => void;
+  onOpenShopDirectory?: () => void;
+  onOpenBusinessManager?: () => void;
+  onOpenWalletHistory?: () => void;
   onOpenTutorials: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
@@ -70,6 +80,11 @@ export function PhoneModal({
   onOpenInventory,
   onOpenVehicles,
   onOpenMapTaxi,
+  onOpenBuyAny,
+  onOpenSellAny,
+  onOpenShopDirectory,
+  onOpenBusinessManager,
+  onOpenWalletHistory,
   onOpenTutorials,
   onOpenSettings,
   onClose,
@@ -83,7 +98,7 @@ export function PhoneModal({
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center safe-pad-modal bg-black/68">
       {/* Landscape-first horizontal phone chassis */}
-      <div className="w-[min(94vw,760px)] h-[min(86dvh,420px)] rounded-[28px] bg-[#090d14] border-4 border-[#334155] p-2 shadow-2xl flex flex-col">
+      <div className="w-[min(94vw,780px)] h-[min(86dvh,430px)] rounded-[28px] bg-[#090d14] border-4 border-[#334155] p-2 shadow-2xl flex flex-col">
         <div
           className="relative flex-1 rounded-[20px] overflow-hidden flex flex-col"
           style={{ background: wp.cssBackground }}
@@ -96,9 +111,9 @@ export function PhoneModal({
           </div>
 
           {subApp === 'home' ? (
-            <div className="flex-1 flex flex-row items-center gap-4 p-3.5 sm:p-5 overflow-hidden">
+            <div className="flex-1 flex flex-row items-center gap-4 p-3 sm:p-4 overflow-hidden">
               {/* Start side: Hero clock, date, weather & balance */}
-              <div className="w-[38%] min-w-[170px] flex flex-col items-center justify-center text-center shrink-0">
+              <div className="w-[34%] min-w-[162px] flex flex-col items-center justify-center text-center shrink-0">
                 <div className="font-num text-4xl sm:text-5xl font-bold text-white drop-shadow leading-none">
                   {pad2(time.hour)}:{pad2(time.minute)}
                 </div>
@@ -107,24 +122,33 @@ export function PhoneModal({
                   <br />
                   {getTimeOfDayLabel(lang, time.hour)}
                 </div>
-                <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/45 border border-white/20 text-[11px]">
+                <button
+                  type="button"
+                  onClick={onOpenWalletHistory}
+                  className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/48 hover:bg-black/65 border border-white/25 text-[11px] cursor-pointer"
+                >
                   <WIcon className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" />
-                  <span className="text-white truncate max-w-[78px]">{getWeatherLabel(lang, weather)}</span>
+                  <span className="text-white truncate max-w-[68px]">{getWeatherLabel(lang, weather)}</span>
                   <span className="text-white/40">·</span>
                   <span className="font-num font-bold text-[#fbbf24]">
                     {isUnlimitedMoney ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
                   </span>
-                </div>
+                </button>
               </div>
 
-              {/* End side: Crisp horizontal 3x3 apps grid */}
-              <div className="flex-1 grid grid-cols-3 gap-2 sm:gap-3 content-center max-h-full overflow-y-auto mefak-scroll p-1">
+              {/* End side: Crisp horizontal 4-column apps grid */}
+              <div className="flex-1 grid grid-cols-4 gap-2 content-center max-h-full overflow-y-auto mefak-scroll p-1">
                 {[
                   { label: t(lang, 'appStore'), icon: ShoppingBag, color: '#f5a623', onClick: onOpenStore },
                   { label: t(lang, 'appInventory'), icon: Backpack, color: '#38bdf8', onClick: onOpenInventory },
                   { label: t(lang, 'appJobs'), icon: Wrench, color: '#22c55e', onClick: () => setSubApp('jobs') },
                   { label: isRtl ? 'عربيتي' : 'My Ride', icon: Car, color: '#22d3ee', onClick: onOpenVehicles },
                   { label: isRtl ? 'تاكسي' : 'Taxi/Map', icon: CarTaxiFront, color: '#facc15', onClick: onOpenMapTaxi },
+                  { label: isRtl ? 'اشتريني' : 'BUYANY', icon: Home, color: '#818cf8', onClick: onOpenBuyAny ?? onOpenStore },
+                  { label: isRtl ? 'بيعني' : 'SELLANY', icon: Tag, color: '#f472b6', onClick: onOpenSellAny ?? onOpenStore },
+                  { label: isRtl ? 'محلات ووظائف' : 'Shops/Jobs', icon: Store, color: '#fb923c', onClick: onOpenShopDirectory ?? onOpenStore },
+                  { label: isRtl ? 'أعمالي' : 'My Biz', icon: Building2, color: '#eab308', onClick: onOpenBusinessManager ?? onOpenStore },
+                  { label: isRtl ? 'المحفظة' : 'Wallet', icon: Wallet, color: '#4ade80', onClick: onOpenWalletHistory ?? onOpenSettings },
                   { label: isRtl ? 'الشروحات' : 'Guides', icon: BookOpen, color: '#a78bfa', onClick: onOpenTutorials },
                   { label: t(lang, 'appWeather'), icon: CloudSun, color: '#60a5fa', onClick: () => setSubApp('weather') },
                   { label: t(lang, 'appNotifications'), icon: Bell, color: '#f43f5e', onClick: () => setSubApp('notifications') },
@@ -136,15 +160,15 @@ export function PhoneModal({
                       key={app.label}
                       type="button"
                       onClick={app.onClick}
-                      className="flex flex-col items-center gap-1 py-1 cursor-pointer active:scale-95 transition-transform"
+                      className="flex flex-col items-center gap-1 py-0.5 cursor-pointer active:scale-95 transition-transform"
                     >
                       <div
-                        className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shadow-lg border border-white/20"
+                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl flex items-center justify-center shadow-lg border border-white/20"
                         style={{ backgroundColor: app.color }}
                       >
-                        <Icon className="w-5 h-5 sm:w-6 sm:h-6 text-[#0a1628]" />
+                        <Icon className="w-5 h-5 text-[#0a1628]" />
                       </div>
-                      <span className="text-[10px] sm:text-[11px] font-bold text-white drop-shadow truncate max-w-full">
+                      <span className="text-[10px] font-bold text-white drop-shadow truncate max-w-full">
                         {app.label}
                       </span>
                     </button>

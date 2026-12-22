@@ -475,6 +475,22 @@ export class MefakAudioEngine {
     }
   }
 
+  public playMultimeterBeep(kind: 'contact' | 'continuity' | 'fault' = 'contact'): void {
+    if (!this.ctx || !this.sfxGain || !this.unlocked || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    if (kind === 'continuity') {
+      // Crisp digital continuity buzzer chirp
+      this.tone(2420, 'square', 0.14, 0.06, now);
+    } else if (kind === 'fault') {
+      // Distinct short double low warning beep for shorted/faulty reading
+      this.tone(1180, 'triangle', 0.08, 0.11, now);
+      this.tone(860, 'triangle', 0.12, 0.12, now + 0.1);
+    } else {
+      // Clean single high contact confirmation beep
+      this.tone(2050, 'sine', 0.075, 0.09, now);
+    }
+  }
+
   private tone(
     freq: number,
     type: OscillatorType,

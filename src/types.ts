@@ -260,10 +260,16 @@ export interface InteractionPrompt {
     | 'dealership_shop'
     | 'garage_bay'
     | 'enter_vehicle'
-    | 'enter_taxi';
+    | 'enter_taxi'
+    | 'npc_talk'
+    | 'city_shop'
+    | 'property_visit';
   icon: string;
   distance: number;
   vehicleId?: string;
+  npcId?: string;
+  businessId?: string;
+  propertyId?: string;
 }
 
 export interface LightStates {
@@ -340,6 +346,17 @@ export interface GameState {
   firstRepairTutorialCompleted: boolean;
   seenRepairTools?: RepairTool[];
   lastExpiryWarningAt: number;
+  // Open-world Ismailia expansion systems (all persisted in localStorage)
+  transactions?: FinancialTransaction[];
+  npcRelations?: Record<string, NpcRelationState>;
+  activeNpcTask?: NpcActiveTask | null;
+  ownedProperties?: string[];
+  propertyListings?: PropertyListing[];
+  soldPropertyIds?: string[];
+  npcOwnedProperties?: Record<string, string>;
+  ownedBusinesses?: Record<string, OwnedBusinessState>;
+  shopStocks?: Record<string, Record<string, number>>;
+  jobStats?: JobStats;
 }
 
 export interface StoreItemDef {
@@ -405,7 +422,13 @@ export type ActiveModal =
   | 'barber'
   | 'restaurant'
   | 'map_taxi'
-  | 'tutorials';
+  | 'tutorials'
+  | 'npc_dialog'
+  | 'shop_directory'
+  | 'buyany'
+  | 'sellany'
+  | 'business_manager'
+  | 'wallet_history';
 
 export type RepairPartId =
   | 'screw_0'
@@ -424,3 +447,228 @@ export type RepairPartId =
   | 'capacitor'
   | 'power_switch'
   | 'tuning_knob';
+
+export type MultimeterMode = 'dcv' | 'acv' | 'ohm' | 'cont' | 'diode';
+
+export type MultimeterPointId =
+  | 'cap_pos'
+  | 'cap_neg'
+  | 'bat_pos'
+  | 'bat_neg'
+  | 'spk_pos'
+  | 'spk_neg'
+  | 'pcb_vcc'
+  | 'pcb_gnd'
+  | 'sw_in'
+  | 'sw_out';
+
+export interface MultimeterTelemetry {
+  mode: MultimeterMode;
+  reading: string;
+  unit: string;
+  status: 'idle' | 'single' | 'valid' | 'short' | 'open' | 'invalid';
+  redPoint: MultimeterPointId | null;
+  blackPoint: MultimeterPointId | null;
+  continuityBeep: boolean;
+  hintAr: string;
+  hintEn: string;
+}
+
+// =====================================================================
+// OPEN-WORLD ECONOMY, NPC, BUSINESS, JOBS & REAL ESTATE TYPES
+// =====================================================================
+
+export type TransactionKind =
+  | 'taxi'
+  | 'shop_buy'
+  | 'property_buy'
+  | 'property_sell'
+  | 'job_pay'
+  | 'business_rev'
+  | 'business_exp'
+  | 'repair_job'
+  | 'vehicle'
+  | 'npc_trade'
+  | 'other';
+
+export interface FinancialTransaction {
+  id: string;
+  kind: TransactionKind;
+  amount: number; // positive = income, negative = expense
+  labelAr: string;
+  labelEn: string;
+  timestamp: string;
+}
+
+export type NpcOccupation =
+  | 'shopkeeper'
+  | 'mechanic'
+  | 'barber'
+  | 'chef'
+  | 'barista'
+  | 'taxi_driver'
+  | 'doctor'
+  | 'banker'
+  | 'broker'
+  | 'vendor'
+  | 'employee'
+  | 'pedestrian';
+
+export interface NpcProfile {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  occupation: NpcOccupation;
+  districtId: string;
+  homeAr: string;
+  homeEn: string;
+  pos: { x: number; z: number };
+  scheduleAr: string;
+  scheduleEn: string;
+  linkedBusinessId?: string;
+  greetingsAr: string[];
+  greetingsEn: string[];
+  tipAr: string;
+  tipEn: string;
+  tradeItemIds?: string[];
+  colorHex: number;
+  outfit: 'casual' | 'galabeya' | 'mechanic';
+  stationary?: boolean;
+}
+
+export interface NpcRelationState {
+  affinity: number; // 0..100
+  chats: number;
+  tasksDone: number;
+  lastTalkDay: number;
+}
+
+export interface NpcActiveTask {
+  id: string;
+  npcId: string;
+  titleAr: string;
+  titleEn: string;
+  targetX: number;
+  targetZ: number;
+  targetLabelAr: string;
+  targetLabelEn: string;
+  rewardEgp: number;
+  acceptedDay: number;
+}
+
+export type ShopCategoryId =
+  | 'food'
+  | 'electronics'
+  | 'clothing'
+  | 'vehicles'
+  | 'home'
+  | 'services'
+  | 'entertainment'
+  | 'industrial';
+
+export type JobRoleType =
+  | 'cashier'
+  | 'kitchen'
+  | 'grocery'
+  | 'electronics'
+  | 'mechanic'
+  | 'delivery'
+  | 'barber'
+  | 'retail';
+
+export interface BusinessCatalogDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  category: ShopCategoryId;
+  districtId: string;
+  x: number;
+  z: number;
+  signColor: string;
+  openHour: number;
+  closeHour: number;
+  itemIds: string[];
+  jobRole?: JobRoleType;
+  shiftPayEgp?: number;
+  linkedPropertyId?: string;
+  descAr: string;
+  descEn: string;
+}
+
+export interface HiredEmployee {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  roleAr: string;
+  roleEn: string;
+  dailySalaryEgp: number;
+  skill: number; // 1..3
+}
+
+export interface OwnedBusinessState {
+  businessId: string;
+  priceMultiplier: number; // 0.8..1.5
+  level: number; // 1..3
+  isOpen: boolean;
+  decorated: boolean;
+  employees: HiredEmployee[];
+  totalRevenue: number;
+  totalExpenses: number;
+  dailyRevenue: number;
+  dailyExpenses: number;
+  lastReportDay: number;
+  stock: Record<string, number>;
+}
+
+export interface JobStats {
+  currentBusinessId: string | null;
+  shiftsCompleted: number;
+  hoursWorked: number;
+  totalEarned: number;
+  lastShiftPay: number;
+}
+
+export type PropertyType = 'house' | 'apartment' | 'villa' | 'shop' | 'commercial' | 'workshop' | 'garage';
+
+export interface PropertyDef {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  type: PropertyType;
+  districtId: string;
+  x: number;
+  z: number;
+  priceEgp: number;
+  sizeSqm: number;
+  rooms: number;
+  condition: number; // 40..100
+  facilitiesAr: string[];
+  facilitiesEn: string[];
+  descAr: string;
+  descEn: string;
+  accentColor: string;
+  roofColor: string;
+  linkedBusinessId?: string;
+  interiorNoteAr: string;
+  interiorNoteEn: string;
+}
+
+export interface PropertyOffer {
+  id: string;
+  buyerNameAr: string;
+  buyerNameEn: string;
+  amountEgp: number;
+  messageAr: string;
+  messageEn: string;
+  status: 'pending' | 'accepted' | 'rejected' | 'countered';
+}
+
+export interface PropertyListing {
+  propertyId: string;
+  askingPriceEgp: number;
+  description: string;
+  photoPreset: 'exterior' | 'living' | 'street' | 'aerial';
+  listedAtDay: number;
+  offers: PropertyOffer[];
+}
+

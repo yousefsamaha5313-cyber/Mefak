@@ -2,27 +2,45 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActiveModal,
   BeardStyleId,
+  BusinessCatalogDef,
   DriveTelemetry,
+  FinancialTransaction,
   GameMode,
   GameNotification,
   GameSettings,
   GameState,
   HairStyleId,
+  HiredEmployee,
   InteractionPrompt,
   InventoryItem,
+  MultimeterMode,
+  MultimeterTelemetry,
+  NpcActiveTask,
+  OwnedBusinessState,
   PlayerAppearance,
   PlayerZone,
+  PropertyDef,
+  PropertyOffer,
   RecipeDef,
   RepairPartId,
   RepairTool,
   StoreItemDef,
   TaxiRideState,
   ToolTutorialId,
+  TransactionKind,
   WeatherType,
   WheelStyle,
 } from './types';
 import { ALL_ITEMS_BY_ID } from './data/catalog';
-import { CityLocationDef, findRoadPath, PARKING_SPOTS, WORLD_HALF } from './data/cityMap';
+import {
+  CityLocationDef,
+  findNearestRoadNode,
+  findRoadPath,
+  PARKING_SPOTS,
+} from './data/cityMap';
+import { BUSINESS_BY_ID, createInitialShopStocks, isBusinessOpen } from './data/businesses';
+import { NPC_BY_ID } from './data/npcs';
+import { generateNpcOfferForListing, PROPERTY_BY_ID } from './data/properties';
 import { t } from './data/i18n';
 import { createInitialJobs, createInitialRadioRepairState, generateProceduralJob, isRadioReassembled } from './data/repairs';
 import { getFirstRepairTutorialStep, TOOL_TUTORIALS } from './data/tutorials';
@@ -48,6 +66,10 @@ import { FridgeStorageModal } from './components/FridgeStorageModal';
 import { ToolTutorialModal } from './components/ToolTutorialModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { DrivingControlsHUD } from './components/DrivingControlsHUD';
+import { NpcInteractModal } from './components/NpcInteractModal';
+import { ShopDirectoryModal } from './components/ShopDirectoryModal';
+import { RealEstateAppsModal } from './components/RealEstateAppsModal';
+import { BusinessManagerModal, WalletHistoryModal } from './components/BusinessManagerModal';
 
 const SAVE_KEY = 'mefak_save_v1';
 
@@ -93,6 +115,25 @@ const IDLE_TAXI: TaxiRideState = {
 
 function isMoneyUnlimited(state: Pick<GameState, 'mode' | 'settings'>): boolean {
   return state.mode === 'sandbox' && (state.settings.sandboxUnlimitedMoney ?? true);
+}
+
+function appendTx(
+  prev: GameState,
+  kind: TransactionKind,
+  amount: number,
+  labelAr: string,
+  labelEn: string
+): FinancialTransaction[] {
+  const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+  const tx: FinancialTransaction = {
+    id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    kind,
+    amount: Math.round(amount),
+    labelAr,
+    labelEn,
+    timestamp: ts,
+  };
+  return [tx, ...(prev.transactions ?? [])].slice(0, 80);
 }
 
 function attachPerishableMeta(item: InventoryItem, totalHours: number): InventoryItem {
@@ -149,7 +190,7 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
   return {
     hasSave: true,
     mode,
-    money: mode === 'sandbox' ? 999999 : 550,
+    money: mode === 'sandbox' ? 999999 : 0,
     reputation: 10,
     jobsCompleted: 0,
     zone: 'street',
@@ -199,6 +240,16 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
     unlockedWallpapers: ['cairo_night', 'nile_sunset', 'emerald_pcb', 'vintage_wood', 'desert_dawn'],
     lastNeedsWarningAt: 0,
     lastExpiryWarningAt: 0,
+    transactions: [],
+    npcRelations: {},
+    activeNpcTask: null,
+    ownedProperties: [],
+    propertyListings: [],
+    soldPropertyIds: [],
+    npcOwnedProperties: {},
+    ownedBusinesses: {},
+    shopStocks: createInitialShopStocks(),
+    jobStats: { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 },
   };
 }
 
@@ -236,6 +287,16 @@ function loadSavedState(): GameState | null {
       seenRepairTools: parsed.seenRepairTools ?? [],
       workshopLevel: parsed.workshopLevel ?? 1,
       lastExpiryWarningAt: parsed.lastExpiryWarningAt ?? 0,
+      transactions: parsed.transactions ?? [],
+      npcRelations: parsed.npcRelations ?? {},
+      activeNpcTask: parsed.activeNpcTask ?? null,
+      ownedProperties: parsed.ownedProperties ?? [],
+      propertyListings: parsed.propertyListings ?? [],
+      soldPropertyIds: parsed.soldPropertyIds ?? [],
+      npcOwnedProperties: parsed.npcOwnedProperties ?? {},
+      ownedBusinesses: parsed.ownedBusinesses ?? {},
+      shopStocks: parsed.shopStocks ?? createInitialShopStocks(),
+      jobStats: parsed.jobStats ?? defaults.jobStats,
     };
   } catch {
     return null;
@@ -253,6 +314,8 @@ export default function App() {
   const [activeTool, setActiveTool] = useState<RepairTool>('screwdriver');
   const [hoveredPart, setHoveredPart] = useState<RepairPartId | null>(null);
   const [multimeterReading, setMultimeterReading] = useState<string>('---');
+  const [multimeterMode, setMultimeterMode] = useState<MultimeterMode>('dcv');
+  const [multimeterTelemetry, setMultimeterTelemetry] = useState<MultimeterTelemetry | null>(null);
   const [benchFeedback, setBenchFeedback] = useState<string>('');
   const [driveSpeedKmh, setDriveSpeedKmh] = useState<number>(0);
   const [driveTelemetry, setDriveTelemetry] = useState<DriveTelemetry | null>(null);
@@ -262,6 +325,9 @@ export default function App() {
   const [tutorialToolId, setTutorialToolId] = useState<ToolTutorialId | undefined>(undefined);
   const [tutorialReturnModal, setTutorialReturnModal] = useState<ActiveModal>('none');
   const [hasInspectedRadioBack, setHasInspectedRadioBack] = useState<boolean>(false);
+  const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
+  const [activeShopId, setActiveShopId] = useState<string | null>(null);
+  const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
   const [optionalToolTip, setOptionalToolTip] = useState<{
     tool: RepairTool;
     titleAr: string;
@@ -754,6 +820,31 @@ export default function App() {
           }));
           showToast(t(gameRef.current.settings.language, 'washMsg'));
           break;
+        case 'npc_talk':
+          if (prompt.npcId && NPC_BY_ID[prompt.npcId]) {
+            audioRef.current?.playSfx('click');
+            setActiveNpcId(prompt.npcId);
+            setActiveModal('npc_dialog');
+          }
+          break;
+        case 'city_shop':
+          if (prompt.businessId && BUSINESS_BY_ID[prompt.businessId]) {
+            audioRef.current?.playSfx('click');
+            setActiveShopId(prompt.businessId);
+            setActiveModal('shop_directory');
+          }
+          break;
+        case 'property_visit':
+          if (prompt.propertyId) {
+            const pDef = PROPERTY_BY_ID[prompt.propertyId];
+            audioRef.current?.playSfx('click');
+            if (pDef && gameRef.current.ownedProperties?.includes(pDef.id)) {
+              setActiveModal('sellany');
+            } else {
+              setActiveModal('buyany');
+            }
+          }
+          break;
         default:
           showToast(ar ? prompt.labelAr : prompt.labelEn);
       }
@@ -782,6 +873,8 @@ export default function App() {
         ownedVehicles: gameRef.current.ownedVehicles,
         activeVehicleId: gameRef.current.activeVehicleId,
         waypoint: gameRef.current.waypoint,
+        activeTool: activeToolRef.current,
+        multimeterMode: 'dcv',
       },
       gameRef.current.playerPos,
       audioRef.current,
@@ -792,6 +885,22 @@ export default function App() {
         onRepairPartClick: handleRepairPartClick,
         onRepairPartHover: (part) => setHoveredPart(part),
         onInteractTrigger: handleInteractTrigger,
+        onMultimeterTelemetry: (tel) => {
+          setMultimeterTelemetry(tel);
+          setMultimeterReading(`${tel.reading} ${tel.unit}`);
+        },
+        onMultimeterFaultDiagnosed: () => {
+          const ar = gameRef.current.settings.language === 'ar-eg';
+          setGame((prev) => ({
+            ...prev,
+            radioRepair: { ...prev.radioRepair, inspectedFault: true, testedWithMultimeter: true },
+          }));
+          setBenchFeedback(
+            ar
+              ? 'لقينا العطل بالقياس الفعلي! المكثف 1000µF عامل قفلة — غيّره بالكاوية.'
+              : 'Fault confirmed by live probe contact! The 1000µF capacitor is shorted — replace it.'
+          );
+        },
         onDriveSpeedChange: (spd) => setDriveSpeedKmh(spd),
         onDriveTelemetry: (tel) => setDriveTelemetry(tel),
         onVehicleFuelUpdate: (vehId, fuel) => {
@@ -852,7 +961,12 @@ export default function App() {
           const ar = curr.settings.language === 'ar-eg';
           setGame((prev) => {
             const nextMoney = isMoneyUnlimited(prev) ? prev.money : Math.max(0, prev.money - fareEgp);
-            const nextState = { ...prev, money: nextMoney, waypoint: null };
+            const nextState: GameState = {
+              ...prev,
+              money: nextMoney,
+              waypoint: null,
+              transactions: appendTx(prev, 'taxi', -fareEgp, 'أجرة تاكسي (5 ج.م/كم)', 'Taxi Fare (5 EGP/km)'),
+            };
             saveToDisk(nextState, true);
             return nextState;
           });
@@ -916,6 +1030,8 @@ export default function App() {
       activeVehicleId: game.activeVehicleId,
       waypoint: game.waypoint,
       tutorialHighlightParts: firstRepairStep?.targetParts ?? [],
+      activeTool,
+      multimeterMode,
     });
   }, [
     screen,
@@ -933,6 +1049,8 @@ export default function App() {
     game.activeVehicleId,
     game.waypoint,
     firstRepairStep,
+    activeTool,
+    multimeterMode,
   ]);
 
   // Global keyboard shortcuts (C = switch camera, Esc = pause/close)
@@ -1000,8 +1118,59 @@ export default function App() {
             };
           });
 
+        let nextMoney = prev.money;
+        let nextOwnedBiz = prev.ownedBusinesses ?? {};
+        let nextTx = prev.transactions ?? [];
+
+        // Hourly passive business simulation for open owned commercial shops!
+        if (Math.floor(hour) !== Math.floor(prev.time.hour)) {
+          const bizIds = Object.keys(nextOwnedBiz);
+          if (bizIds.length > 0) {
+            const updatedBiz: Record<string, OwnedBusinessState> = { ...nextOwnedBiz };
+            let totalNetHour = 0;
+            for (const bid of bizIds) {
+              const bDef = BUSINESS_BY_ID[bid];
+              const bState = updatedBiz[bid];
+              if (!bDef || !bState || !bState.isOpen) continue;
+              const openByHours = isBusinessOpen(bDef, hour);
+              if (!openByHours) continue;
+              const wagePerHour = bState.employees.reduce((sum, e) => sum + e.dailySalaryEgp / 12, 0);
+              const staffFactor = 0.65 + bState.employees.length * 0.4;
+              const levelFactor = 1 + (bState.level - 1) * 0.45;
+              const priceFactor = bState.priceMultiplier <= 1.15 ? 1.05 : Math.max(0.45, 1.6 - bState.priceMultiplier * 0.5);
+              const baseRev = Math.max(120, (bDef.shiftPayEgp ?? 80) * 4);
+              const rev = Math.round((baseRev / 10) * staffFactor * levelFactor * priceFactor);
+              const exp = Math.round(wagePerHour);
+              const net = rev - exp;
+              totalNetHour += net;
+              updatedBiz[bid] = {
+                ...bState,
+                totalRevenue: bState.totalRevenue + rev,
+                totalExpenses: bState.totalExpenses + exp,
+                dailyRevenue: bState.dailyRevenue + rev,
+                dailyExpenses: bState.dailyExpenses + exp,
+                lastReportDay: day,
+              };
+            }
+            nextOwnedBiz = updatedBiz;
+            if (totalNetHour !== 0) {
+              nextMoney = isMoneyUnlimited(prev) ? prev.money : Math.max(0, prev.money + totalNetHour);
+              nextTx = appendTx(
+                { ...prev, transactions: nextTx },
+                totalNetHour >= 0 ? 'business_rev' : 'business_exp',
+                totalNetHour,
+                totalNetHour >= 0 ? 'أرباح محلاتك (الساعة)' : 'رواتب موظفين ومصاريف',
+                totalNetHour >= 0 ? 'Hourly Shop Revenue' : 'Staff Wages & Expenses'
+              );
+            }
+          }
+        }
+
         return {
           ...prev,
+          money: nextMoney,
+          ownedBusinesses: nextOwnedBiz,
+          transactions: nextTx,
           time: { ...prev.time, day, hour, minute, totalHours },
           weather,
           temperature,
@@ -1133,7 +1302,13 @@ export default function App() {
               ]
             : prev.placedFurniture;
 
-        const nextState = { ...prev, money: nextMoney, inventory: nextInv, placedFurniture: nextFurn };
+        const nextState: GameState = {
+          ...prev,
+          money: nextMoney,
+          inventory: nextInv,
+          placedFurniture: nextFurn,
+          transactions: appendTx(prev, 'shop_buy', -total, `شراء: ${item.nameAr}`, `Bought: ${item.nameEn}`),
+        };
         saveToDisk(nextState, true);
         return nextState;
       });
@@ -1506,8 +1681,15 @@ export default function App() {
         audioRef.current?.playSfx('error');
         return showToast(t(curr.settings.language, 'notEnoughMoney'));
       }
-      // Spawn taxi from farthest edge road node
-      const spawnPt = curr.playerPos.z < 0 ? { x: 0, z: WORLD_HALF - 4 } : { x: 0, z: -WORLD_HALF + 4 };
+      // Spawn taxi from an adjacent connected road node near the player (never off-graph)
+      const nearNode = findNearestRoadNode(curr.playerPos.x, curr.playerPos.z);
+      const farCandidate = nearNode.neighbors.length > 0
+        ? findRoadPath(nearNode.x, nearNode.z, curr.playerPos.x < 0 ? 120 : -120, curr.playerPos.z < 0 ? 120 : -120)
+        : null;
+      const spawnNode = farCandidate && farCandidate.waypoints.length >= 2
+        ? farCandidate.waypoints[Math.min(2, farCandidate.waypoints.length - 1)]
+        : { x: nearNode.x, z: nearNode.z };
+      const spawnPt = spawnNode;
       const toPlayer = findRoadPath(spawnPt.x, spawnPt.z, curr.playerPos.x, curr.playerPos.z);
       const toDest = findRoadPath(curr.playerPos.x, curr.playerPos.z, dest.roadStop.x, dest.roadStop.z);
 
@@ -1754,6 +1936,13 @@ export default function App() {
         seenRepairTools: wasFirstTutorial
           ? Array.from(new Set([...(prev.seenRepairTools ?? []), 'hand', 'screwdriver', 'pliers', 'multimeter', 'soldering', 'part']))
           : (prev.seenRepairTools ?? []),
+        transactions: appendTx(
+          prev,
+          'repair_job',
+          reward,
+          `أجر تصليح: ${job?.titleAr ?? 'راديو'}`,
+          `Repair Pay: ${job?.titleEn ?? 'Radio'}`
+        ),
       };
       saveToDisk(nextState, true);
       return nextState;
@@ -1761,6 +1950,9 @@ export default function App() {
     setHasInspectedRadioBack(false);
     setOptionalToolTip(null);
     setMultimeterReading('---');
+    setMultimeterTelemetry(null);
+    engineRef.current?.resetMultimeterProbes();
+    engineRef.current?.resetWorkbenchCamera();
     setActiveModal('none');
     showToast(
       lang === 'ar-eg'
@@ -1770,6 +1962,425 @@ export default function App() {
     );
     pushNotification('تم التسليم!', 'Job Delivered', `قبضت ${reward} ج.م من الزبون.`, `Collected ${reward} EGP from customer.`, 'repair');
   }, [lang, saveToDisk, showToast, pushNotification]);
+
+  // --- Ismailia Open-World Economy Handlers (NPCs, Shops & Jobs, BUYANY/SELLANY, Businesses) ---
+  const handleNpcChatBoost = useCallback((npcId: string) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => {
+      const rel = prev.npcRelations?.[npcId] ?? { affinity: 10, chats: 0, tasksDone: 0, lastTalkDay: prev.time.day };
+      const nextState: GameState = {
+        ...prev,
+        npcRelations: {
+          ...(prev.npcRelations ?? {}),
+          [npcId]: { ...rel, affinity: Math.min(100, rel.affinity + 6), chats: rel.chats + 1, lastTalkDay: prev.time.day },
+        },
+      };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+  }, [saveToDisk]);
+
+  const handleBuyFromNpc = useCallback(
+    (itemId: string, priceEgp: number, npcNameAr: string, npcNameEn: string) => {
+      const curr = gameRef.current;
+      const itemDef = ALL_ITEMS_BY_ID[itemId];
+      if (!itemDef) return;
+      if (!isMoneyUnlimited(curr) && curr.money < priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const nowH = prev.time.totalHours ?? prev.time.day * 24 + prev.time.hour;
+        const existing = prev.inventory.find((i) => i.id === itemId && !i.spoiled);
+        const nextInv = existing
+          ? prev.inventory.map((i) => (i === existing ? { ...i, quantity: i.quantity + 1 } : i))
+          : [...prev.inventory, attachPerishableMeta({ id: itemId, category: itemDef.invCategory, quantity: 1 }, nowH)];
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - priceEgp,
+          inventory: nextInv,
+          transactions: appendTx(prev, 'npc_trade', -priceEgp, `شراء من ${npcNameAr}: ${itemDef.nameAr}`, `Bought from ${npcNameEn}: ${itemDef.nameEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `اشتريت ${itemDef.nameAr} بـ ${priceEgp} ج.م!` : `Bought ${itemDef.nameEn} for ${priceEgp} EGP!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleAcceptNpcTask = useCallback((task: NpcActiveTask) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => {
+      const nextState = { ...prev, activeNpcTask: task };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+    showToast(lang === 'ar-eg' ? `قبلت مهمة: ${task.titleAr}` : `Accepted task: ${task.titleEn}`);
+  }, [lang, saveToDisk, showToast]);
+
+  const handleCompleteNpcTask = useCallback((task: NpcActiveTask) => {
+    audioRef.current?.playSfx('success');
+    audioRef.current?.playSfx('coin');
+    setGame((prev) => {
+      const rel = prev.npcRelations?.[task.npcId] ?? { affinity: 10, chats: 0, tasksDone: 0, lastTalkDay: prev.time.day };
+      const nextState: GameState = {
+        ...prev,
+        money: isMoneyUnlimited(prev) ? prev.money : prev.money + task.rewardEgp,
+        reputation: prev.reputation + 10,
+        activeNpcTask: null,
+        npcRelations: {
+          ...(prev.npcRelations ?? {}),
+          [task.npcId]: { ...rel, affinity: Math.min(100, rel.affinity + 12), tasksDone: rel.tasksDone + 1, lastTalkDay: prev.time.day },
+        },
+        transactions: appendTx(prev, 'job_pay', task.rewardEgp, `مكافأة مهمة: ${task.titleAr}`, `NPC Task: ${task.titleEn}`),
+      };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+    showToast(lang === 'ar-eg' ? `مبروك! كسبت ${task.rewardEgp} ج.م وسمعة +10` : `Completed! Earned ${task.rewardEgp} EGP!`);
+  }, [lang, saveToDisk, showToast]);
+
+  const handleShopBuyItem = useCallback(
+    (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => {
+      const curr = gameRef.current;
+      const itemDef = ALL_ITEMS_BY_ID[itemId];
+      if (!itemDef) return;
+      if (!isBusinessOpen(biz, curr.time.hour)) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'المحل مغلق حالياً!' : 'This shop is currently closed!');
+      }
+      const ownedBiz = curr.ownedBusinesses?.[biz.id];
+      const stockMap = ownedBiz?.stock ?? curr.shopStocks?.[biz.id] ?? {};
+      const currentQty = stockMap[itemId] ?? 0;
+      if (currentQty <= 0) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'الصنف ده خلص من المخزون!' : 'Out of stock!');
+      }
+      if (!isMoneyUnlimited(curr) && curr.money < priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const nowH = prev.time.totalHours ?? prev.time.day * 24 + prev.time.hour;
+        const existing = prev.inventory.find((i) => i.id === itemId && !i.spoiled);
+        const nextInv = existing
+          ? prev.inventory.map((i) => (i === existing ? { ...i, quantity: i.quantity + 1 } : i))
+          : [...prev.inventory, attachPerishableMeta({ id: itemId, category: itemDef.invCategory, quantity: 1 }, nowH)];
+        const prevStock = prev.shopStocks?.[biz.id] ?? {};
+        const nextShopStocks = {
+          ...(prev.shopStocks ?? {}),
+          [biz.id]: { ...prevStock, [itemId]: Math.max(0, (prevStock[itemId] ?? 0) - 1) },
+        };
+        const nextOwnedBiz = prev.ownedBusinesses?.[biz.id]
+          ? {
+              ...(prev.ownedBusinesses ?? {}),
+              [biz.id]: {
+                ...prev.ownedBusinesses[biz.id],
+                stock: {
+                  ...prev.ownedBusinesses[biz.id].stock,
+                  [itemId]: Math.max(0, (prev.ownedBusinesses[biz.id].stock[itemId] ?? 0) - 1),
+                },
+              },
+            }
+          : prev.ownedBusinesses;
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - priceEgp,
+          inventory: nextInv,
+          shopStocks: nextShopStocks,
+          ownedBusinesses: nextOwnedBiz,
+          transactions: appendTx(prev, 'shop_buy', -priceEgp, `${biz.nameAr}: ${itemDef.nameAr}`, `${biz.nameEn}: ${itemDef.nameEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم شراء ${itemDef.nameAr}!` : `Purchased ${itemDef.nameEn}!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleCompleteJobShift = useCallback(
+    (biz: BusinessCatalogDef, payEgp: number) => {
+      audioRef.current?.playSfx('coin');
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const js = prev.jobStats ?? { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 };
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money + payEgp,
+          needs: {
+            ...prev.needs,
+            energy: Math.max(5, prev.needs.energy - 8),
+            tiredness: Math.min(100, prev.needs.tiredness + 10),
+          },
+          jobStats: {
+            currentBusinessId: biz.id,
+            shiftsCompleted: js.shiftsCompleted + 1,
+            hoursWorked: js.hoursWorked + 2,
+            totalEarned: js.totalEarned + payEgp,
+            lastShiftPay: payEgp,
+          },
+          transactions: appendTx(prev, 'job_pay', payEgp, `أجر شيفت: ${biz.nameAr}`, `Work Shift: ${biz.nameEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `عاش يا بطل! قبضت ${payEgp} ج.م من ${biz.nameAr}` : `Shift complete! Earned ${payEgp} EGP!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleBuyProperty = useCallback(
+    (prop: PropertyDef, priceEgp: number) => {
+      const curr = gameRef.current;
+      if ((curr.ownedProperties ?? []).includes(prop.id)) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'أنت تملك هذا العقار بالفعل!' : 'You already own this property!');
+      }
+      if (!isMoneyUnlimited(curr) && curr.money < priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('coin');
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextOwnedBiz = { ...(prev.ownedBusinesses ?? {}) };
+        if (prop.linkedBusinessId && !nextOwnedBiz[prop.linkedBusinessId]) {
+          const bDef = BUSINESS_BY_ID[prop.linkedBusinessId];
+          const initStock: Record<string, number> = {};
+          bDef?.itemIds.forEach((id) => { initStock[id] = 10; });
+          nextOwnedBiz[prop.linkedBusinessId] = {
+            businessId: prop.linkedBusinessId,
+            level: 1,
+            isOpen: true,
+            decorated: false,
+            priceMultiplier: 1.0,
+            stock: initStock,
+            employees: [],
+            totalRevenue: 0,
+            totalExpenses: 0,
+            dailyRevenue: 0,
+            dailyExpenses: 0,
+            lastReportDay: prev.time.day,
+          };
+        }
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - priceEgp,
+          ownedProperties: [...(prev.ownedProperties ?? []), prop.id],
+          soldPropertyIds: (prev.soldPropertyIds ?? []).filter((id) => id !== prop.id),
+          ownedBusinesses: nextOwnedBiz,
+          transactions: appendTx(prev, 'property_buy', -priceEgp, `شراء عقار: ${prop.titleAr}`, `Bought Property: ${prop.titleEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `مبروك! اشتريت ${prop.titleAr}` : `Congratulations! You bought ${prop.titleEn}`, true);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handlePublishListing = useCallback(
+    (propertyId: string, askingPrice: number, description: string, photoPreset: 'exterior' | 'living' | 'street' | 'aerial') => {
+      const curr = gameRef.current;
+      if (!(curr.ownedProperties ?? []).includes(propertyId)) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'لا يمكنك بيع عقار لا تملكه!' : 'You cannot sell a property you do not own!');
+      }
+      const initialOffer = generateNpcOfferForListing(askingPrice, curr.time.day + askingPrice);
+      audioRef.current?.playSfx('click');
+      setGame((prev) => {
+        const others = (prev.propertyListings ?? []).filter((l) => l.propertyId !== propertyId);
+        const nextState: GameState = {
+          ...prev,
+          propertyListings: [
+            {
+              propertyId,
+              askingPriceEgp: askingPrice,
+              description,
+              photoPreset,
+              listedAtDay: prev.time.day,
+              offers: [initialOffer],
+            },
+            ...others,
+          ],
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? 'تم نشر إعلانك على بيعني ووصلك أول عرض!' : 'Listing published on SELLANY with an initial offer!');
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleAcceptPropertyOffer = useCallback(
+    (propertyId: string, offer: PropertyOffer) => {
+      const curr = gameRef.current;
+      if (!(curr.ownedProperties ?? []).includes(propertyId)) return;
+      const pDef = PROPERTY_BY_ID[propertyId];
+      audioRef.current?.playSfx('coin');
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextOwnedBiz = { ...(prev.ownedBusinesses ?? {}) };
+        if (pDef?.linkedBusinessId) delete nextOwnedBiz[pDef.linkedBusinessId];
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money + offer.amountEgp,
+          ownedProperties: (prev.ownedProperties ?? []).filter((id) => id !== propertyId),
+          propertyListings: (prev.propertyListings ?? []).filter((l) => l.propertyId !== propertyId),
+          soldPropertyIds: Array.from(new Set([...(prev.soldPropertyIds ?? []), propertyId])),
+          ownedBusinesses: nextOwnedBiz,
+          transactions: appendTx(
+            prev,
+            'property_sell',
+            offer.amountEgp,
+            `بيع عقار: ${pDef?.titleAr ?? propertyId}`,
+            `Sold Property: ${pDef?.titleEn ?? propertyId}`
+          ),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم البيع! استلمت ${offer.amountEgp.toLocaleString()} ج.م` : `Sold for ${offer.amountEgp.toLocaleString()} EGP!`, true);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleRejectPropertyOffer = useCallback((propertyId: string, offerId: string) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => ({
+      ...prev,
+      propertyListings: (prev.propertyListings ?? []).map((l) =>
+        l.propertyId === propertyId ? { ...l, offers: l.offers.filter((o) => o.id !== offerId) } : l
+      ),
+    }));
+  }, []);
+
+  const handleSimulateNewOffer = useCallback((propertyId: string) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => {
+      const target = (prev.propertyListings ?? []).find((l) => l.propertyId === propertyId);
+      if (!target) return prev;
+      const offer = generateNpcOfferForListing(target.askingPriceEgp, Date.now() % 997);
+      return {
+        ...prev,
+        propertyListings: (prev.propertyListings ?? []).map((l) =>
+          l.propertyId === propertyId ? { ...l, offers: [offer, ...l.offers].slice(0, 5) } : l
+        ),
+      };
+    });
+  }, []);
+
+  const handleBizRestock = useCallback(
+    (bizId: string, itemId: string, qty: number, costEgp: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < costEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const b = prev.ownedBusinesses?.[bizId];
+        if (!b) return prev;
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - costEgp,
+          ownedBusinesses: {
+            ...(prev.ownedBusinesses ?? {}),
+            [bizId]: {
+              ...b,
+              totalExpenses: b.totalExpenses + costEgp,
+              stock: { ...b.stock, [itemId]: (b.stock[itemId] ?? 0) + qty },
+            },
+          },
+          transactions: appendTx(prev, 'business_exp', -costEgp, `تزويد مخزون محل`, `Business Restock`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+    },
+    [saveToDisk, showToast]
+  );
+
+  const handleBizToggleOpen = useCallback((bizId: string) => {
+    audioRef.current?.playSfx('switch');
+    setGame((prev) => {
+      const b = prev.ownedBusinesses?.[bizId];
+      if (!b) return prev;
+      return {
+        ...prev,
+        ownedBusinesses: { ...(prev.ownedBusinesses ?? {}), [bizId]: { ...b, isOpen: !b.isOpen } },
+      };
+    });
+  }, []);
+
+  const handleBizPriceMult = useCallback((bizId: string, mult: number) => {
+    setGame((prev) => {
+      const b = prev.ownedBusinesses?.[bizId];
+      if (!b) return prev;
+      return {
+        ...prev,
+        ownedBusinesses: { ...(prev.ownedBusinesses ?? {}), [bizId]: { ...b, priceMultiplier: mult } },
+      };
+    });
+  }, []);
+
+  const handleBizHire = useCallback((bizId: string, emp: HiredEmployee) => {
+    audioRef.current?.playSfx('success');
+    setGame((prev) => {
+      const b = prev.ownedBusinesses?.[bizId];
+      if (!b || b.employees.some((e) => e.id === emp.id)) return prev;
+      return {
+        ...prev,
+        ownedBusinesses: { ...(prev.ownedBusinesses ?? {}), [bizId]: { ...b, employees: [...b.employees, emp] } },
+      };
+    });
+  }, []);
+
+  const handleBizFire = useCallback((bizId: string, empId: string) => {
+    audioRef.current?.playSfx('click');
+    setGame((prev) => {
+      const b = prev.ownedBusinesses?.[bizId];
+      if (!b) return prev;
+      return {
+        ...prev,
+        ownedBusinesses: {
+          ...(prev.ownedBusinesses ?? {}),
+          [bizId]: { ...b, employees: b.employees.filter((e) => e.id !== empId) },
+        },
+      };
+    });
+  }, []);
+
+  const handleBizUpgrade = useCallback(
+    (bizId: string, costEgp: number) => {
+      const curr = gameRef.current;
+      if (!isMoneyUnlimited(curr) && curr.money < costEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(t(curr.settings.language, 'notEnoughMoney'));
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const b = prev.ownedBusinesses?.[bizId];
+        if (!b || b.level >= 3) return prev;
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - costEgp,
+          ownedBusinesses: {
+            ...(prev.ownedBusinesses ?? {}),
+            [bizId]: { ...b, level: b.level + 1, totalExpenses: b.totalExpenses + costEgp },
+          },
+          transactions: appendTx(prev, 'business_exp', -costEgp, `تطوير محل تجاري`, `Shop Upgrade`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+    },
+    [saveToDisk, showToast]
+  );
 
   // Objective helper
   const activeJob = game.jobs.find((j) => j.id === game.activeJobId);
@@ -1917,6 +2528,8 @@ export default function App() {
           hoveredPart={hoveredPart}
           inventory={game.inventory}
           multimeterReading={multimeterReading}
+          multimeterMode={multimeterMode}
+          multimeterTelemetry={multimeterTelemetry}
           feedbackMsg={benchFeedback}
           isFirstRepairTutorial={isFirstRepairTutorial}
           tutorialStep={firstRepairStep}
@@ -1933,6 +2546,13 @@ export default function App() {
           onSelectTool={(tool) => {
             audioRef.current?.playSfx('click');
             setActiveTool(tool);
+            if (tool === 'multimeter') {
+              setBenchFeedback(
+                lang === 'ar-eg'
+                  ? 'اسحب السلك الأحمر (+) والأسود (-) بإصبعك ولمّس النقط النحاسية المنورة.'
+                  : 'Drag the Red (+) & Black (-) 3D probes onto the glowing metal pads.'
+              );
+            }
             // After the first repair mission, never force a full tutorial modal!
             // Show only a short optional non-blocking tip the very first time a brand-new tool is selected.
             if (game.firstRepairTutorialCompleted) {
@@ -1964,6 +2584,16 @@ export default function App() {
           onRotateRight={() => engineRef.current?.rotateWorkbenchRadio(0.45)}
           onZoomIn={() => engineRef.current?.zoomWorkbenchRadio(-0.42)}
           onZoomOut={() => engineRef.current?.zoomWorkbenchRadio(0.42)}
+          onResetCamera={() => engineRef.current?.resetWorkbenchCamera()}
+          onSetMultimeterMode={(m) => {
+            audioRef.current?.playSfx('click');
+            setMultimeterMode(m);
+            engineRef.current?.setMultimeterMode(m);
+          }}
+          onResetProbes={() => {
+            audioRef.current?.playSfx('click');
+            engineRef.current?.resetMultimeterProbes();
+          }}
           onFlip={() => {
             audioRef.current?.playSfx('cover');
             setHasInspectedRadioBack(true);
@@ -2119,6 +2749,7 @@ export default function App() {
           money={game.money}
           playerPos={{ x: game.playerPos.x, z: game.playerPos.z }}
           ownedVehicles={game.ownedVehicles}
+          ownedProperties={game.ownedProperties ?? []}
           waypoint={game.waypoint}
           taxiRide={taxiRide}
           initialTab={mapInitialTab}
@@ -2173,12 +2804,126 @@ export default function App() {
             setMapInitialTab('taxi');
             setActiveModal('map_taxi');
           }}
+          onOpenBuyAny={() => setActiveModal('buyany')}
+          onOpenSellAny={() => setActiveModal('sellany')}
+          onOpenShopDirectory={() => {
+            setActiveShopId(null);
+            setActiveModal('shop_directory');
+          }}
+          onOpenBusinessManager={() => setActiveModal('business_manager')}
+          onOpenWalletHistory={() => setActiveModal('wallet_history')}
           onOpenTutorials={() => {
             setTutorialToolId(undefined);
             setTutorialReturnModal('phone');
             setActiveModal('tutorials');
           }}
           onOpenSettings={() => setActiveModal('settings')}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'npc_dialog' && activeNpcId && NPC_BY_ID[activeNpcId] && (
+        <NpcInteractModal
+          lang={lang}
+          npc={NPC_BY_ID[activeNpcId]}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          day={game.time.day}
+          relation={game.npcRelations?.[activeNpcId] ?? { affinity: 10, chats: 0, tasksDone: 0, lastTalkDay: game.time.day }}
+          activeTask={game.activeNpcTask ?? null}
+          onChatBoost={handleNpcChatBoost}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            showToast(lang === 'ar-eg' ? `تم تحديد الاتجاه: ${wp.labelAr}` : `Waypoint set: ${wp.labelEn}`);
+          }}
+          onBuyFromNpc={handleBuyFromNpc}
+          onAcceptTask={handleAcceptNpcTask}
+          onCompleteTask={handleCompleteNpcTask}
+          onOpenBusiness={(bizId) => {
+            setActiveShopId(bizId);
+            setActiveModal('shop_directory');
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'shop_directory' && (
+        <ShopDirectoryModal
+          lang={lang}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          hour={game.time.hour}
+          initialBusinessId={activeShopId}
+          shopStocks={game.shopStocks ?? {}}
+          ownedBusinesses={game.ownedBusinesses ?? {}}
+          jobStats={game.jobStats ?? { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 }}
+          onBuyItem={handleShopBuyItem}
+          onCompleteJobShift={handleCompleteJobShift}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            setActiveModal('none');
+            showToast(lang === 'ar-eg' ? `تم تحديد الاتجاه: ${wp.labelAr}` : `Waypoint set: ${wp.labelEn}`);
+          }}
+          onOpenBusinessManager={(bizId) => {
+            setSelectedBusinessId(bizId);
+            setActiveModal('business_manager');
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {(activeModal === 'buyany' || activeModal === 'sellany') && (
+        <RealEstateAppsModal
+          lang={lang}
+          appMode={activeModal === 'sellany' ? 'sellany' : 'buyany'}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          ownedProperties={game.ownedProperties ?? []}
+          propertyListings={game.propertyListings ?? []}
+          soldPropertyIds={game.soldPropertyIds ?? []}
+          onSwitchApp={(m) => setActiveModal(m)}
+          onBuyProperty={handleBuyProperty}
+          onPublishListing={handlePublishListing}
+          onAcceptOffer={handleAcceptPropertyOffer}
+          onRejectOffer={handleRejectPropertyOffer}
+          onSimulateNewOffer={handleSimulateNewOffer}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            setActiveModal('none');
+            showToast(lang === 'ar-eg' ? `تم تحديد العقار على الخريطة: ${wp.labelAr}` : `Property pinned: ${wp.labelEn}`);
+          }}
+          onOpenBusinessManager={(bizId) => {
+            setSelectedBusinessId(bizId);
+            setActiveModal('business_manager');
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'business_manager' && (
+        <BusinessManagerModal
+          lang={lang}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          ownedBusinesses={game.ownedBusinesses ?? {}}
+          selectedBusinessId={selectedBusinessId}
+          onSelectBusiness={(id) => setSelectedBusinessId(id)}
+          onRestock={handleBizRestock}
+          onUpdatePriceMult={handleBizPriceMult}
+          onToggleOpen={handleBizToggleOpen}
+          onHireEmployee={handleBizHire}
+          onFireEmployee={handleBizFire}
+          onUpgradeShop={handleBizUpgrade}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'wallet_history' && (
+        <WalletHistoryModal
+          lang={lang}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          transactions={game.transactions ?? []}
           onClose={() => setActiveModal('none')}
         />
       )}
