@@ -19,8 +19,8 @@ export default defineConfig(() => {
           short_name: 'MEFAK',
           description:
             'Realistic 3D Egyptian neighborhood life simulation and manual electronics repair game.',
-          theme_color: '#081221',
-          background_color: '#081221',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           display_override: ['fullscreen', 'standalone'],
           orientation: 'landscape',
@@ -32,19 +32,19 @@ export default defineConfig(() => {
           prefer_related_applications: false,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/mefak-icon-v2-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/mefak-icon-v2-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/mefak-icon-v2-maskable-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -52,14 +52,14 @@ export default defineConfig(() => {
           ],
           screenshots: [
             {
-              src: '/screenshot-wide.png',
+              src: '/mefak-preview-wide-v2.png',
               sizes: '1280x720',
               type: 'image/png',
               form_factor: 'wide',
               label: 'MEFAK 3D Egyptian Life & Repair Simulator',
             },
             {
-              src: '/screenshot-mobile.png',
+              src: '/mefak-preview-mobile-v2.png',
               sizes: '720x1280',
               type: 'image/png',
               form_factor: 'narrow',
