@@ -277,6 +277,7 @@ export interface InteractionPrompt {
   businessId?: string;
   propertyId?: string;
   atmId?: string;
+  equipmentId?: string;
 }
 
 export interface LightStates {
@@ -368,6 +369,12 @@ export interface GameState {
   bankAccount?: BankAccountState;
   hiredBusinessIds?: string[];
   activeInteriorBusinessId?: string | null;
+  // Gym membership, fitness stats & active employment system
+  gymMembership?: GymMembershipState | null;
+  fitness?: FitnessStats;
+  gymWorkouts?: GymWorkoutLog[];
+  gymReminderSentIds?: string[];
+  activeEmployment?: ActiveEmploymentState | null;
 }
 
 export interface StoreItemDef {
@@ -443,7 +450,8 @@ export type ActiveModal =
   | 'bank_app'
   | 'atm_modal'
   | 'job_finder'
-  | 'services_directory';
+  | 'services_directory'
+  | 'gym_modal';
 
 export type RepairPartId =
   | 'screw_0'
@@ -508,6 +516,7 @@ export type TransactionKind =
   | 'bank_withdraw'
   | 'bank_transfer'
   | 'card_payment'
+  | 'gym_membership'
   | 'other';
 
 export interface FinancialTransaction {
@@ -770,4 +779,103 @@ export interface AtmLocationDef {
   bankNameEn: string;
   acceptsDeposit: boolean;
   linkedBusinessId?: string;
+}
+
+// =====================================================================
+// GYM MEMBERSHIP, FITNESS & EQUIPMENT SYSTEM
+// =====================================================================
+
+export type GymPlanId = '1h' | '2h' | '1d' | '2d' | 'monthly' | 'annual' | 'custom_hours' | 'custom_days';
+
+export interface GymMembershipState {
+  id: string;
+  gymBusinessId: string;
+  gymNameAr: string;
+  gymNameEn: string;
+  planId: GymPlanId;
+  planLabelAr: string;
+  planLabelEn: string;
+  pricePaidEgp: number;
+  startTotalHours: number;
+  expiresTotalHours: number;
+  startLabel: string;
+  expiresLabel: string;
+  active: boolean;
+  expiredNotified?: boolean;
+}
+
+export interface FitnessStats {
+  level: number;     // 1..100
+  strength: number;  // 0..100
+  stamina: number;   // 0..100
+  totalMinutes: number;
+  sessionsCompleted: number;
+}
+
+export interface GymWorkoutLog {
+  id: string;
+  equipmentId: string;
+  equipmentNameAr: string;
+  equipmentNameEn: string;
+  routineLabelAr: string;
+  routineLabelEn: string;
+  durationMin: number;
+  fitnessGain: number;
+  timestamp: string;
+}
+
+// =====================================================================
+// REAL POSITION-BASED EMPLOYMENT SYSTEM
+// =====================================================================
+
+export type JobPaySchedule = 'hourly' | 'daily' | 'weekly' | 'monthly';
+
+export interface JobShiftTask {
+  id: string;
+  promptAr: string;
+  promptEn: string;
+  optionsAr: string[];
+  optionsEn: string[];
+  correctIdx: number;
+}
+
+export interface JobPositionDef {
+  id: string;
+  businessId: string;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  responsibilitiesAr: string[];
+  responsibilitiesEn: string[];
+  workHoursAr: string;
+  workHoursEn: string;
+  shiftDurationHours: number;
+  paySchedule: JobPaySchedule;
+  salaryEgp: number;
+  shiftPayEgp: number;
+  requirements: {
+    minReputation: number;
+    minFitness: number;
+    minShifts: number;
+  };
+  tasks: JobShiftTask[];
+}
+
+export interface ActiveEmploymentState {
+  businessId: string;
+  businessNameAr: string;
+  businessNameEn: string;
+  positionId: string;
+  positionTitleAr: string;
+  positionTitleEn: string;
+  paySchedule: JobPaySchedule;
+  salaryEgp: number;
+  shiftPayEgp: number;
+  shiftDurationHours: number;
+  hiredAtDay: number;
+  nextPayDay: number;
+  hoursWorked: number;
+  shiftsCompleted: number;
+  totalEarned: number;
 }

@@ -13,6 +13,7 @@ import {
   HiredEmployee,
   InteractionPrompt,
   InventoryItem,
+  JobPositionDef,
   MultimeterMode,
   MultimeterTelemetry,
   NpcActiveTask,
@@ -39,7 +40,18 @@ import {
   PARKING_SPOTS,
 } from './data/cityMap';
 import { ATM_BY_ID, ATM_LOCATIONS, createEmptyBankAccount, openNewBankAccount } from './data/banking';
-import { BUSINESS_BY_ID, createInitialShopStocks, isBusinessOpen } from './data/businesses';
+import { BUSINESS_BY_ID, BUSINESS_CATALOG, createInitialShopStocks, isBusinessOpen } from './data/businesses';
+import {
+  DEFAULT_FITNESS_STATS,
+  formatGameTimestamp,
+  getGymReminderStage,
+  getTotalGameHours,
+  GymEquipmentDef,
+  GymEquipmentRoutine,
+  GymPlanDef,
+  isGymMembershipActive,
+} from './data/gym';
+import { getNextPayIntervalDays } from './data/jobs';
 import { ALL_NPC_BY_ID } from './data/npcs';
 import { generateNpcOfferForListing, PROPERTY_BY_ID } from './data/properties';
 import { t } from './data/i18n';
@@ -76,6 +88,7 @@ import { BusinessManagerModal, WalletHistoryModal } from './components/BusinessM
 import { BankAppModal } from './components/BankAppModal';
 import { AtmModal } from './components/AtmModal';
 import { CityServicesDirectoryModal, JobFinderModal } from './components/CityServicesModals';
+import { GymModal } from './components/GymModal';
 
 const SAVE_KEY = 'mefak_save_v1';
 
@@ -342,6 +355,8 @@ export default function App() {
   const [activeShopId, setActiveShopId] = useState<string | null>(null);
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
   const [activeAtmId, setActiveAtmId] = useState<string | null>(null);
+  const [activeGymBizId, setActiveGymBizId] = useState<string | null>(null);
+  const [activeGymEqId, setActiveGymEqId] = useState<string | null>(null);
   const [bankInitialTab, setBankInitialTab] = useState<'overview' | 'transfer' | 'atm_locator'>('overview');
   const [optionalToolTip, setOptionalToolTip] = useState<{
     tool: RepairTool;
@@ -930,20 +945,17 @@ export default function App() {
           showToast(ar ? 'تم الفحص الطبي وصحتك اتحسنت (+45%)!' : 'Medical care complete! Health +45%.', true);
           break;
         }
-        case 'gym_workout':
-          audioRef.current?.playSfx('success');
-          setGame((p) => ({
-            ...p,
-            needs: {
-              ...p.needs,
-              health: Math.min(100, p.needs.health + 12),
-              energy: Math.max(10, p.needs.energy - 10),
-              thirst: Math.max(5, p.needs.thirst - 8),
-              tiredness: Math.min(100, p.needs.tiredness + 8),
-            },
-          }));
-          showToast(ar ? 'تمرين جامد! لياقتك وصحتك زادت +12%.' : 'Great workout! Health +12%.', true);
+        case 'gym_workout': {
+          const gymBiz =
+            (prompt.businessId && BUSINESS_BY_ID[prompt.businessId]) ||
+            BUSINESS_CATALOG.find((b) => b.interiorType === 'gym' || b.buildingKind === 'gym') ||
+            BUSINESS_CATALOG[0];
+          audioRef.current?.playSfx('click');
+          setActiveGymBizId(gymBiz.id);
+          setActiveGymEqId(prompt.equipmentId ?? null);
+          setActiveModal('gym_modal');
           break;
+        }
         case 'property_visit':
           if (prompt.propertyId) {
             const pDef = PROPERTY_BY_ID[prompt.propertyId];
@@ -1316,6 +1328,48 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [screen, activeModal]);
+
+  // Gym membership pre-expiry reminder & automatic expiration notifications
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    const mem = game.gymMembership;
+    if (!mem || !mem.active) return;
+    const nowH = getTotalGameHours(game.time);
+    if (nowH >= mem.expiresTotalHours && !mem.expiredNotified) {
+      pushNotification(
+        'انتهى اشتراك الجيم!',
+        'Gym Membership Expired',
+        `انتهى اشتراكك في ${mem.gymNameAr}. جدد من الاستقبال لمواصلة التمرين.`,
+        `Your pass at ${mem.gymNameEn} expired. Renew at reception to continue.`,
+        'warning'
+      );
+      showToast(lang === 'ar-eg' ? `انتهى اشتراكك في ${mem.gymNameAr}!` : `Gym membership expired at ${mem.gymNameEn}!`, true);
+      setGame((prev) => {
+        if (!prev.gymMembership) return prev;
+        const nextState: GameState = {
+          ...prev,
+          gymMembership: { ...prev.gymMembership, active: false, expiredNotified: true },
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      return;
+    }
+    const remStage = getGymReminderStage(mem, nowH);
+    const sent = game.gymReminderSentIds ?? [];
+    if (remStage && !sent.includes(remStage.key)) {
+      pushNotification('تذكير الجيم', 'Gym Reminder', remStage.ar, remStage.en, 'warning');
+      showToast(lang === 'ar-eg' ? remStage.ar : remStage.en);
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          gymReminderSentIds: [...(prev.gymReminderSentIds ?? []), remStage.key].slice(-40),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+    }
+  }, [screen, game.time, game.gymMembership, game.gymReminderSentIds, lang, pushNotification, saveToDisk, showToast]);
 
   // Food expiration & spoilage warning notification (throttled)
   useEffect(() => {
@@ -2238,27 +2292,57 @@ export default function App() {
   );
 
   const handleCompleteJobShift = useCallback(
-    (biz: BusinessCatalogDef, payEgp: number) => {
+    (biz: BusinessCatalogDef, payEgp: number, pos?: JobPositionDef) => {
       audioRef.current?.playSfx('coin');
       audioRef.current?.playSfx('success');
+      const shiftHours = pos?.shiftDurationHours ?? 2;
       setGame((prev) => {
         const js = prev.jobStats ?? { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 };
+        // If player also owns this business, record salary as real business expense
+        const nextOwnedBiz = { ...(prev.ownedBusinesses ?? {}) };
+        if (nextOwnedBiz[biz.id]) {
+          const ob = nextOwnedBiz[biz.id];
+          nextOwnedBiz[biz.id] = {
+            ...ob,
+            totalExpenses: ob.totalExpenses + payEgp,
+            dailyExpenses: ob.dailyExpenses + payEgp,
+          };
+        }
+        const curEmp = prev.activeEmployment;
+        const nextEmp =
+          curEmp && curEmp.businessId === biz.id
+            ? {
+                ...curEmp,
+                hoursWorked: curEmp.hoursWorked + shiftHours,
+                shiftsCompleted: curEmp.shiftsCompleted + 1,
+                totalEarned: curEmp.totalEarned + payEgp,
+                nextPayDay: prev.time.day + getNextPayIntervalDays(curEmp.paySchedule),
+              }
+            : curEmp;
         const nextState: GameState = {
           ...prev,
           money: isMoneyUnlimited(prev) ? prev.money : prev.money + payEgp,
+          ownedBusinesses: nextOwnedBiz,
           needs: {
             ...prev.needs,
-            energy: Math.max(5, prev.needs.energy - 8),
-            tiredness: Math.min(100, prev.needs.tiredness + 10),
+            energy: Math.max(5, prev.needs.energy - 9),
+            tiredness: Math.min(100, prev.needs.tiredness + 11),
           },
+          activeEmployment: nextEmp,
           jobStats: {
             currentBusinessId: biz.id,
             shiftsCompleted: js.shiftsCompleted + 1,
-            hoursWorked: js.hoursWorked + 2,
+            hoursWorked: js.hoursWorked + shiftHours,
             totalEarned: js.totalEarned + payEgp,
             lastShiftPay: payEgp,
           },
-          transactions: appendTx(prev, 'job_pay', payEgp, `أجر شيفت: ${biz.nameAr}`, `Work Shift: ${biz.nameEn}`),
+          transactions: appendTx(
+            prev,
+            'job_pay',
+            payEgp,
+            `راتب/شيفت (${pos ? pos.titleAr : biz.nameAr})`,
+            `Shift Pay (${pos ? pos.titleEn : biz.nameEn})`
+          ),
         };
         saveToDisk(nextState, true);
         return nextState;
@@ -2266,6 +2350,200 @@ export default function App() {
       showToast(lang === 'ar-eg' ? `عاش يا بطل! قبضت ${payEgp} ج.م من ${biz.nameAr}` : `Shift complete! Earned ${payEgp} EGP!`);
     },
     [lang, saveToDisk, showToast]
+  );
+
+  const handleApplyForPosition = useCallback(
+    (biz: BusinessCatalogDef, pos: JobPositionDef): boolean => {
+      const curr = gameRef.current;
+      const fitLvl = (curr.fitness ?? DEFAULT_FITNESS_STATS).level;
+      const shiftsDone = curr.jobStats?.shiftsCompleted ?? 0;
+      if (
+        curr.reputation < pos.requirements.minReputation ||
+        fitLvl < pos.requirements.minFitness ||
+        shiftsDone < pos.requirements.minShifts
+      ) {
+        audioRef.current?.playSfx('error');
+        showToast(
+          lang === 'ar-eg'
+            ? `طلبك مرفوض — المطلوب: سمعة ${pos.requirements.minReputation}، لياقة ${pos.requirements.minFitness}، ورديات ${pos.requirements.minShifts}.`
+            : `Declined — Req: Rep ${pos.requirements.minReputation}, Fit ${pos.requirements.minFitness}, Shifts ${pos.requirements.minShifts}.`
+        );
+        return false;
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          hiredBusinessIds: Array.from(new Set([...(prev.hiredBusinessIds ?? []), biz.id])),
+          activeEmployment: {
+            businessId: biz.id,
+            businessNameAr: biz.nameAr,
+            businessNameEn: biz.nameEn,
+            positionId: pos.id,
+            positionTitleAr: pos.titleAr,
+            positionTitleEn: pos.titleEn,
+            paySchedule: pos.paySchedule,
+            salaryEgp: pos.salaryEgp,
+            shiftPayEgp: pos.shiftPayEgp,
+            shiftDurationHours: pos.shiftDurationHours,
+            hiredAtDay: prev.time.day,
+            nextPayDay: prev.time.day + getNextPayIntervalDays(pos.paySchedule),
+            hoursWorked: 0,
+            shiftsCompleted: 0,
+            totalEarned: 0,
+          },
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      pushNotification(
+        'تم تعيينك!',
+        'Job Accepted!',
+        `أصبحت "${pos.titleAr}" في ${biz.nameAr}.`,
+        `Hired as ${pos.titleEn} at ${biz.nameEn}.`,
+        'info'
+      );
+      showToast(lang === 'ar-eg' ? `مبروك! اتعيّنت ${pos.titleAr} في ${biz.nameAr}!` : `Hired as ${pos.titleEn}!`, true);
+      return true;
+    },
+    [lang, pushNotification, saveToDisk, showToast]
+  );
+
+  const handleResignJob = useCallback(() => {
+    audioRef.current?.playSfx('switch');
+    setGame((prev) => {
+      const nextState: GameState = { ...prev, activeEmployment: null };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+    showToast(lang === 'ar-eg' ? 'تم تقديم الاستقالة من وظيفتك الحالية.' : 'Resigned from your current job.');
+  }, [lang, saveToDisk, showToast]);
+
+  const handleBuyGymMembership = useCallback(
+    (gymBiz: BusinessCatalogDef, plan: GymPlanDef, useCard: boolean) => {
+      const curr = gameRef.current;
+      const unlimited = isMoneyUnlimited(curr);
+      if (useCard) {
+        const ba = curr.bankAccount;
+        if (!ba?.hasAccount || ba.cardFrozen) {
+          audioRef.current?.playSfx('error');
+          return showToast(lang === 'ar-eg' ? 'البطاقة البنكية غير مفعلة أو مجمدة!' : 'Card inactive or frozen!');
+        }
+        if (!unlimited && ba.balance < plan.priceEgp) {
+          audioRef.current?.playSfx('error');
+          return showToast(lang === 'ar-eg' ? 'رصيد البطاقة غير كافٍ لاشتراك الجيم!' : 'Insufficient card balance!');
+        }
+      } else if (!unlimited && curr.money < plan.priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'الكاش غير كافٍ لاشتراك الجيم!' : 'Insufficient cash!');
+      }
+      audioRef.current?.playSfx('coin');
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nowH = getTotalGameHours(prev.time);
+        const startH =
+          prev.gymMembership && isGymMembershipActive(prev.gymMembership, nowH) && prev.gymMembership.gymBusinessId === gymBiz.id
+            ? prev.gymMembership.expiresTotalHours
+            : nowH;
+        const endH = startH + plan.durationHours;
+        const startLabel = formatGameTimestamp(nowH, prev.time.month, prev.time.year);
+        const expiresLabel = formatGameTimestamp(endH, prev.time.month, prev.time.year);
+        const curBa = prev.bankAccount ?? createEmptyBankAccount();
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nextState: GameState = {
+          ...prev,
+          money: !useCard && !unlimited ? prev.money - plan.priceEgp : prev.money,
+          bankAccount: useCard
+            ? {
+                ...curBa,
+                balance: unlimited ? curBa.balance : curBa.balance - plan.priceEgp,
+                transactions: [
+                  { id: `btx_${Date.now()}`, kind: 'card_purchase' as const, amount: -plan.priceEgp, labelAr: `اشتراك جيم: ${plan.labelAr}`, labelEn: `Gym: ${plan.labelEn}`, timestamp: ts },
+                  ...curBa.transactions,
+                ].slice(0, 60),
+              }
+            : prev.bankAccount,
+          gymMembership: {
+            id: `gym_${Date.now()}`,
+            gymBusinessId: gymBiz.id,
+            gymNameAr: gymBiz.nameAr,
+            gymNameEn: gymBiz.nameEn,
+            planId: plan.id,
+            planLabelAr: plan.labelAr,
+            planLabelEn: plan.labelEn,
+            pricePaidEgp: plan.priceEgp,
+            startTotalHours: nowH,
+            expiresTotalHours: endH,
+            startLabel,
+            expiresLabel,
+            active: true,
+            expiredNotified: false,
+          },
+          transactions: appendTx(
+            prev,
+            'gym_membership',
+            -plan.priceEgp,
+            `اشتراك جيم (${gymBiz.nameAr}): ${plan.labelAr}`,
+            `Gym Pass (${gymBiz.nameEn}): ${plan.labelEn}`
+          ),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      pushNotification(
+        'تم تفعيل اشتراك الجيم',
+        'Gym Membership Active',
+        `${plan.labelAr} في ${gymBiz.nameAr}.`,
+        `${plan.labelEn} activated at ${gymBiz.nameEn}.`,
+        'info'
+      );
+      showToast(lang === 'ar-eg' ? `تم تفعيل اشتراك الجيم: ${plan.labelAr}!` : `Gym pass activated: ${plan.labelEn}!`, true);
+    },
+    [lang, pushNotification, saveToDisk, showToast]
+  );
+
+  const handleCompleteGymWorkout = useCallback(
+    (eq: GymEquipmentDef, routine: GymEquipmentRoutine) => {
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const curFit = prev.fitness ?? DEFAULT_FITNESS_STATS;
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nextState: GameState = {
+          ...prev,
+          needs: {
+            ...prev.needs,
+            health: Math.min(100, prev.needs.health + routine.healthGain),
+            energy: Math.max(5, prev.needs.energy - routine.energyCost),
+            thirst: Math.max(5, prev.needs.thirst - routine.thirstCost),
+            tiredness: Math.min(100, prev.needs.tiredness + Math.round(routine.energyCost * 0.7)),
+          },
+          fitness: {
+            level: Math.min(100, curFit.level + routine.fitnessGain),
+            strength: Math.min(100, curFit.strength + routine.strengthGain),
+            stamina: Math.min(100, curFit.stamina + routine.staminaGain),
+            totalMinutes: curFit.totalMinutes + routine.durationMin,
+            sessionsCompleted: curFit.sessionsCompleted + 1,
+          },
+          gymWorkouts: [
+            {
+              id: `wo_${Date.now()}`,
+              equipmentId: eq.id,
+              equipmentNameAr: eq.nameAr,
+              equipmentNameEn: eq.nameEn,
+              routineLabelAr: routine.labelAr,
+              routineLabelEn: routine.labelEn,
+              durationMin: routine.durationMin,
+              fitnessGain: routine.fitnessGain,
+              timestamp: ts,
+            },
+            ...(prev.gymWorkouts ?? []),
+          ].slice(0, 30),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+    },
+    [saveToDisk]
   );
 
   // --- Fictional In-Game Banking, Card & ATM Handlers (strictly synced with cash wallet) ---
@@ -3210,6 +3488,15 @@ export default function App() {
           activeJobId={game.activeJobId}
           workshopLevel={game.workshopLevel}
           isUnlimitedMoney={isMoneyUnlimited(game)}
+          gymMembership={game.gymMembership ?? null}
+          activeEmployment={game.activeEmployment ?? null}
+          onOpenGymStatus={() => {
+            const defaultGym =
+              BUSINESS_CATALOG.find((b) => b.interiorType === 'gym' || b.buildingKind === 'gym') ?? BUSINESS_CATALOG[0];
+            setActiveGymBizId(game.gymMembership?.gymBusinessId ?? defaultGym.id);
+            setActiveGymEqId(null);
+            setActiveModal('gym_modal');
+          }}
           onUpgradeWorkshop={handleUpgradeWorkshop}
           onSelectJob={(jobId) => {
             setGame((p) => ({ ...p, activeJobId: jobId, radioRepair: createInitialRadioRepairState() }));
@@ -3296,11 +3583,15 @@ export default function App() {
           ownedBusinesses={game.ownedBusinesses ?? {}}
           jobStats={game.jobStats ?? { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 }}
           reputation={game.reputation}
+          fitnessLevel={(game.fitness ?? DEFAULT_FITNESS_STATS).level}
+          activeEmployment={game.activeEmployment ?? null}
           hiredBusinessIds={game.hiredBusinessIds ?? []}
           bankAccount={game.bankAccount ?? createEmptyBankAccount()}
           onBuyItem={handleShopBuyItem}
           onBuyItemWithCard={handleShopBuyItemWithCard}
           onApplyForJob={handleApplyForJob}
+          onApplyForPosition={handleApplyForPosition}
+          onResignJob={handleResignJob}
           onEnterInterior={handleEnterInterior}
           onCompleteJobShift={handleCompleteJobShift}
           onSetWaypoint={(wp) => {
@@ -3370,6 +3661,30 @@ export default function App() {
             setActiveModal('none');
             showToast(lang === 'ar-eg' ? `تم تحديد مقر العمل: ${wp.labelAr}` : `Workplace pinned: ${wp.labelEn}`);
           }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'gym_modal' && (
+        <GymModal
+          lang={lang}
+          gymBiz={
+            (activeGymBizId && BUSINESS_BY_ID[activeGymBizId]) ||
+            BUSINESS_CATALOG.find((b) => b.interiorType === 'gym' || b.buildingKind === 'gym') ||
+            BUSINESS_CATALOG[0]
+          }
+          initialEquipmentId={activeGymEqId}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          bankAccount={game.bankAccount ?? createEmptyBankAccount()}
+          time={game.time}
+          energy={game.needs.energy}
+          thirst={game.needs.thirst}
+          membership={game.gymMembership ?? null}
+          fitness={game.fitness ?? DEFAULT_FITNESS_STATS}
+          workouts={game.gymWorkouts ?? []}
+          onBuyMembership={handleBuyGymMembership}
+          onCompleteWorkout={handleCompleteGymWorkout}
           onClose={() => setActiveModal('none')}
         />
       )}

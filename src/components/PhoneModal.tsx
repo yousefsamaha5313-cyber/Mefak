@@ -27,10 +27,14 @@ import {
 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { getTimeOfDayLabel, getWeatherLabel, t } from '../data/i18n';
+import { formatRemainingGymTime, getTotalGameHours, isGymMembershipActive } from '../data/gym';
+import { formatPaySchedule } from '../data/jobs';
 import {
+  ActiveEmploymentState,
   GameMode,
   GameNotification,
   GameTime,
+  GymMembershipState,
   Language,
   RepairJob,
   WeatherType,
@@ -50,6 +54,9 @@ interface PhoneModalProps {
   activeJobId: string;
   workshopLevel: number;
   isUnlimitedMoney: boolean;
+  gymMembership?: GymMembershipState | null;
+  activeEmployment?: ActiveEmploymentState | null;
+  onOpenGymStatus?: () => void;
   onUpgradeWorkshop: () => void;
   onSelectJob: (jobId: string) => void;
   onOpenStore: () => void;
@@ -83,6 +90,9 @@ export function PhoneModal({
   activeJobId,
   workshopLevel,
   isUnlimitedMoney,
+  gymMembership,
+  activeEmployment,
+  onOpenGymStatus,
   onUpgradeWorkshop,
   onSelectJob,
   onOpenStore,
@@ -148,6 +158,42 @@ export function PhoneModal({
                     {isUnlimitedMoney ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
                   </span>
                 </button>
+                {/* Live Gym Pass & Active Job quick status inside Phone */}
+                <div className="mt-2 w-full flex flex-col gap-1">
+                  {(() => {
+                    const nowH = getTotalGameHours(time);
+                    const gActive = isGymMembershipActive(gymMembership, nowH);
+                    const remH = gActive && gymMembership ? gymMembership.expiresTotalHours - nowH : 0;
+                    return (
+                      <button
+                        type="button"
+                        onClick={onOpenGymStatus ?? onOpenServicesDirectory}
+                        className={`w-full px-2 py-1 rounded-lg border text-[9px] font-bold flex items-center justify-between gap-1 cursor-pointer ${
+                          gActive
+                            ? 'bg-[#052e16]/85 border-[#4ade80]/50 text-[#86efac]'
+                            : 'bg-black/45 border-white/15 text-white/75'
+                        }`}
+                      >
+                        <span className="truncate">{isRtl ? 'الجيم' : 'Gym'}</span>
+                        <span className="font-num shrink-0">
+                          {gActive ? formatRemainingGymTime(remH, lang) : isRtl ? 'غير مشترك' : 'Inactive'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+                  {activeEmployment && (
+                    <button
+                      type="button"
+                      onClick={onOpenJobFinder ?? onOpenShopDirectory}
+                      className="w-full px-2 py-1 rounded-lg bg-[#0f2642]/90 border border-[#38bdf8]/45 text-[9px] font-bold text-[#bae6fd] flex items-center justify-between gap-1 cursor-pointer"
+                    >
+                      <span className="truncate">{isRtl ? activeEmployment.positionTitleAr : activeEmployment.positionTitleEn}</span>
+                      <span className="font-num text-[#fbbf24] shrink-0">
+                        {formatPaySchedule(activeEmployment.paySchedule, lang)}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* End side: Crisp horizontal 4-column apps grid */}

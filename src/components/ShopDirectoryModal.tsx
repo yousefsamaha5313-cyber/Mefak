@@ -11,6 +11,8 @@ import {
   CreditCard,
   Banknote,
   DoorOpen,
+  LogOut,
+  AlertCircle,
 } from 'lucide-react';
 import { ALL_ITEMS_BY_ID } from '../data/catalog';
 import {
@@ -19,9 +21,12 @@ import {
   SHOP_CATEGORIES,
 } from '../data/businesses';
 import { CITY_DISTRICTS } from '../data/cityMap';
+import { formatPaySchedule, getPositionsForBusiness } from '../data/jobs';
 import {
+  ActiveEmploymentState,
   BankAccountState,
   BusinessCatalogDef,
+  JobPositionDef,
   JobStats,
   Language,
   OwnedBusinessState,
@@ -40,13 +45,17 @@ interface ShopDirectoryModalProps {
   ownedBusinesses: Record<string, OwnedBusinessState>;
   jobStats: JobStats;
   reputation?: number;
+  fitnessLevel?: number;
+  activeEmployment?: ActiveEmploymentState | null;
   hiredBusinessIds?: string[];
   bankAccount?: BankAccountState;
   onBuyItem: (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => void;
   onBuyItemWithCard?: (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => void;
   onApplyForJob?: (biz: BusinessCatalogDef) => void;
+  onApplyForPosition?: (biz: BusinessCatalogDef, pos: JobPositionDef) => boolean;
+  onResignJob?: () => void;
   onEnterInterior?: (biz: BusinessCatalogDef) => void;
-  onCompleteJobShift: (biz: BusinessCatalogDef, payEgp: number) => void;
+  onCompleteJobShift: (biz: BusinessCatalogDef, payEgp: number, pos?: JobPositionDef) => void;
   onSetWaypoint: (wp: WaypointState) => void;
   onOpenBusinessManager: (bizId: string) => void;
   onClose: () => void;
@@ -62,11 +71,14 @@ export function ShopDirectoryModal({
   ownedBusinesses,
   jobStats,
   reputation = 0,
-  hiredBusinessIds = [],
+  fitnessLevel = 10,
+  activeEmployment,
   bankAccount,
   onBuyItem,
   onBuyItemWithCard,
   onApplyForJob,
+  onApplyForPosition,
+  onResignJob,
   onEnterInterior,
   onCompleteJobShift,
   onSetWaypoint,
@@ -80,11 +92,13 @@ export function ShopDirectoryModal({
   const [tab, setTab] = useState<'shop' | 'work'>('shop');
   const [payWithCard, setPayWithCard] = useState(false);
 
-  // Interactive Mini-Game Shift Challenge state
-  const [shiftActive, setShiftActive] = useState(false);
-  const [challengeSeed, setChallengeSeed] = useState(1);
+  // Position-based shift state (3 real tasks per shift!)
+  const [selectedPosId, setSelectedPosId] = useState<string | null>(null);
+  const [shiftPos, setShiftPos] = useState<JobPositionDef | null>(null);
+  const [shiftTaskIdx, setShiftTaskIdx] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [shiftMsg, setShiftMsg] = useState('');
+  const [shiftOk, setShiftOk] = useState(true);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -96,114 +110,64 @@ export function ShopDirectoryModal({
   }, [categoryFilter, search]);
 
   const biz = BUSINESS_CATALOG.find((b) => b.id === selectedId) ?? BUSINESS_CATALOG[0];
+  const positions = useMemo(() => getPositionsForBusiness(biz), [biz]);
+  const selectedPos = positions.find((p) => p.id === selectedPosId) ?? positions[0];
   const openNow = isBusinessOpen(biz, hour);
   const ownedState = ownedBusinesses[biz.id];
   const stockMap = ownedState?.stock ?? shopStocks[biz.id] ?? {};
   const district = CITY_DISTRICTS.find((d) => d.id === biz.districtId);
   const canUseCard = Boolean(bankAccount?.hasAccount && !bankAccount.cardFrozen && onBuyItemWithCard);
   const usingCard = payWithCard && canUseCard;
-  const isHiredHere = hiredBusinessIds.includes(biz.id);
 
-  // Build real mini-gameplay task tailored to the business's jobRole
-  const challenge = useMemo(() => {
-    const role = biz.jobRole ?? 'cashier';
-    const baseA = 15 + ((challengeSeed * 7) % 35);
-    const baseB = 10 + ((challengeSeed * 11) % 25);
-    if (role === 'cashier' || role === 'retail') {
-      const total = baseA + baseB;
-      return {
-        promptAr: `عميل اشترى منتج بـ ${baseA} ج.م ومنتج تاني بـ ${baseB} ج.م. الإجمالي الصحيح كام؟`,
-        promptEn: `Customer bought an item for ${baseA} EGP and another for ${baseB} EGP. What is the exact total?`,
-        options: [total, total + 10, Math.max(5, total - 5)].sort((a, b) => (a + challengeSeed) % 3 - (b + challengeSeed) % 3),
-        correct: total,
-      };
-    }
-    if (role === 'electronics') {
-      return {
-        promptAr: 'الجهاز فاصل باور بعد ما الزبون شغّله على كهرباء عالية. إيه أول أداة قياس تستخدمها؟',
-        promptEn: 'Device lost power after a surge. Which test tool should you use first?',
-        optionsTextAr: ['الأفوميتر (قياس الجهد)', 'الزرادية', 'مفك عادة'],
-        optionsTextEn: ['Multimeter (Voltage Check)', 'Pliers', 'Flathead Screwdriver'],
-        options: [0, 1, 2],
-        correct: 0,
-      };
-    }
-    if (role === 'kitchen') {
-      return {
-        promptAr: 'الزبون طلب: "شاي بالنعناع + فول بالزيت الحار". اختار الطلب الصح!',
-        promptEn: 'Customer ordered: "Mint Tea + Foul with oil". Pick the matching ticket!',
-        optionsTextAr: ['شاي بالنعناع + فول بالزيت الحار', 'قهوة سادة + طعمية فقط', 'عصير مانجا + بطاطس'],
-        optionsTextEn: ['Mint Tea + Foul w/ Oil', 'Plain Coffee + Falafel', 'Mango Juice + Fries'],
-        options: [0, 1, 2],
-        correct: 0,
-      };
-    }
-    if (role === 'mechanic') {
-      return {
-        promptAr: 'العربية بتسخن زيادة في الطريق — إيه أول حاجة تفحصها بأمان؟',
-        promptEn: 'Car engine is overheating on the road. What do you inspect first?',
-        optionsTextAr: ['مستوى المياه والريداتير (بعد ما تبرد)', 'لون الدهان الخارجي', 'المسّاحات'],
-        optionsTextEn: ['Coolant / Radiator (once cooled)', 'Exterior paint', 'Wipers'],
-        options: [0, 1, 2],
-        correct: 0,
-      };
-    }
-    if (biz.buildingKind === 'bank') {
-      const amt = baseA * 20;
-      const dep = baseB * 10;
-      const net = amt + dep;
-      return {
-        promptAr: `عميل طلب إيداع ${amt} ج.م ثم تحويل وارد بقيمة ${dep} ج.م لحسابه. إجمالي الرصيد المضاف؟`,
-        promptEn: `Customer deposited ${amt} EGP and received a ${dep} EGP transfer. Total added?`,
-        options: [net, net + 100, Math.max(50, net - 50)].sort((a, b) => ((a + challengeSeed) % 3) - ((b + challengeSeed) % 3)),
-        correct: net,
-      };
-    }
-    if (biz.buildingKind === 'gym' || biz.buildingKind === 'sports') {
-      return {
-        promptAr: 'متدرب مبتدئ عايز يتمرن أوزان تقيلة فوراً — إيه التوجيه الصح؟',
-        promptEn: 'A beginner wants to lift heavy weights immediately. Best advice?',
-        optionsTextAr: ['إحماء 10 دقائق ثم أوزان خفيفة بتقنية صحيحة', 'أقصى وزن بدون إحماء', 'تمرين ساعتين متواصل بدون مياه'],
-        optionsTextEn: ['10-min warm-up then light weights with proper form', 'Max weight with no warm-up', '2 hours straight with no water'],
-        options: [0, 1, 2],
-        correct: 0,
-      };
-    }
-    if (biz.buildingKind === 'hospital' || biz.buildingKind === 'clinic' || biz.buildingKind === 'pharmacy') {
-      return {
-        promptAr: 'مريض عنده سخونية وكحة — إيه الخطوة الأولى الصح في الصيدلية/العيادة؟',
-        promptEn: 'Patient arrives with fever and cough. Safest first step?',
-        optionsTextAr: ['قياس الحرارة وسؤاله عن الحساسية وتوجيهه للطبيب', 'إعطاء مضاد حيوي عشوائي فوراً', 'رفض خدمته'],
-        optionsTextEn: ['Check temperature, ask about allergies, refer to doctor', 'Hand out random antibiotics', 'Refuse assistance'],
-        options: [0, 1, 2],
-        correct: 0,
-      };
-    }
-    return {
-      promptAr: 'عميل مستعجل طلب توصيل سريع لحي الشيخ زايد — أفضل مسار؟',
-      promptEn: 'Customer wants fast delivery to Sheikh Zayed — best route?',
-      optionsTextAr: ['شارع الجمهورية ثم محور الشيخ زايد', 'لفّة عكسية جنوب السوق الكبير', 'طريق عشوائي بدون خريطة'],
-      optionsTextEn: ['El-Gomhouria Blvd -> Sheikh Zayed Ave', 'Long detour via Grand Market', 'Random unpaved path'],
-      options: [0, 1, 2],
-      correct: 0,
-    };
-  }, [biz.jobRole, biz.buildingKind, challengeSeed]);
+  const isEmployedHereAtPos = (posId: string) =>
+    Boolean(activeEmployment && activeEmployment.businessId === biz.id && activeEmployment.positionId === posId);
 
-  const handleSubmitShift = () => {
-    if (selectedAnswer === null) return;
-    if (selectedAnswer === challenge.correct) {
-      const pay = biz.shiftPayEgp ?? 100;
-      onCompleteJobShift(biz, pay);
+  const handleApplyClick = (pos: JobPositionDef) => {
+    if (onApplyForPosition) {
+      const accepted = onApplyForPosition(biz, pos);
+      setShiftOk(accepted);
+      setShiftMsg(
+        accepted
+          ? isRtl
+            ? `ألف مبروك! صاحب العمل قبلك في وظيفة: ${pos.titleAr}.`
+            : `Accepted! You are hired as ${pos.titleEn}.`
+          : isRtl
+          ? 'طلبك اترفض مؤقتاً لأن الشروط غير مكتملة.'
+          : 'Application declined — requirements not yet met.'
+      );
+    } else if (onApplyForJob) {
+      onApplyForJob(biz);
+    }
+  };
+
+  const handleSubmitTask = () => {
+    if (!shiftPos || selectedAnswer === null) return;
+    const task = shiftPos.tasks[shiftTaskIdx];
+    if (selectedAnswer !== task.correctIdx) {
+      setShiftOk(false);
+      setShiftMsg(isRtl ? 'إجابة غلط! راجع المهمة وجرّب تاني.' : 'Incorrect choice — review and try again!');
+      return;
+    }
+    if (shiftTaskIdx + 1 < shiftPos.tasks.length) {
+      setShiftTaskIdx((i) => i + 1);
+      setSelectedAnswer(null);
+      setShiftOk(true);
       setShiftMsg(
         isRtl
-          ? `شغل ممتاز! خلّصت الوردية وقبضت ${pay} ج.م.`
-          : `Great job! Shift completed — earned ${pay} EGP.`
+          ? `مهمة صح (${shiftTaskIdx + 1}/${shiftPos.tasks.length})! كمّل المهمة اللي بعدها.`
+          : `Task done (${shiftTaskIdx + 1}/${shiftPos.tasks.length})! Continue.`
       );
-      setShiftActive(false);
-      setSelectedAnswer(null);
-      setChallengeSeed((s) => s + 1);
     } else {
-      setShiftMsg(isRtl ? 'الإجابة غلط، ركّز وحاول تاني!' : 'Wrong choice — focus and try again!');
+      onCompleteJobShift(biz, shiftPos.shiftPayEgp, shiftPos);
+      setShiftOk(true);
+      setShiftMsg(
+        isRtl
+          ? `عاش! خلّصت الوردية بالكامل وقبضت ${shiftPos.shiftPayEgp} ج.م!`
+          : `Shift complete! Earned ${shiftPos.shiftPayEgp} EGP!`
+      );
+      setShiftPos(null);
+      setShiftTaskIdx(0);
+      setSelectedAnswer(null);
     }
   };
 
@@ -216,7 +180,7 @@ export function ShopDirectoryModal({
             <MefakBrandLogo size="sm" />
             <Store className="w-5 h-5 text-[#f5a623]" />
             <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
-              {isRtl ? 'محلات ووظائف مدينة الإسماعيلية' : 'Ismailia Shops & Jobs'}
+              {isRtl ? 'محلات ووظائف مدينة الإسماعيلية' : 'Ismailia Shops & Real Jobs'}
             </h2>
           </div>
           <div className="flex items-center gap-2">
@@ -277,13 +241,15 @@ export function ShopDirectoryModal({
                 const isSel = b.id === biz.id;
                 const open = isBusinessOpen(b, hour);
                 const isOwned = Boolean(ownedBusinesses[b.id]);
+                const worksHere = activeEmployment?.businessId === b.id;
                 return (
                   <button
                     key={b.id}
                     type="button"
                     onClick={() => {
                       setSelectedId(b.id);
-                      setShiftActive(false);
+                      setSelectedPosId(null);
+                      setShiftPos(null);
                       setShiftMsg('');
                     }}
                     className={`p-2.5 rounded-xl text-start border cursor-pointer transition-colors ${
@@ -296,18 +262,26 @@ export function ShopDirectoryModal({
                       </span>
                       <span
                         className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                          isOwned
+                          worksHere
+                            ? 'bg-[#22c55e]/25 text-[#86efac]'
+                            : isOwned
                             ? 'bg-[#eab308]/25 text-[#fde047]'
                             : open
-                            ? 'bg-[#22c55e]/20 text-[#86efac]'
+                            ? 'bg-[#0284c7]/25 text-[#bae6fd]'
                             : 'bg-[#ef4444]/20 text-[#fca5a5]'
                         }`}
                       >
-                        {isOwned ? (isRtl ? 'ملكك' : 'Owned') : open ? (isRtl ? 'مفتوح' : 'Open') : (isRtl ? 'مغلق' : 'Closed')}
+                        {worksHere
+                          ? isRtl ? 'وظيفتك' : 'Your Job'
+                          : isOwned
+                          ? isRtl ? 'ملكك' : 'Owned'
+                          : open
+                          ? isRtl ? 'مفتوح' : 'Open'
+                          : isRtl ? 'مغلق' : 'Closed'}
                       </span>
                     </div>
                     <div className="text-[10px] text-[#94a3b8] mt-0.5 truncate">
-                      {b.jobRole ? `${isRtl ? 'وظيفة:' : 'Job:'} ${b.shiftPayEgp ?? 100} ${isRtl ? 'ج.م' : 'EGP'}` : isRtl ? b.descAr : b.descEn}
+                      {isRtl ? `${getPositionsForBusiness(b).length} وظائف متاحة` : `${getPositionsForBusiness(b).length} open roles`}
                     </div>
                   </button>
                 );
@@ -390,7 +364,7 @@ export function ShopDirectoryModal({
                 }`}
               >
                 <Briefcase className="w-3.5 h-3.5" />
-                <span>{isRtl ? 'اشتغل هنا واكسب' : 'Work Here'}</span>
+                <span>{isRtl ? `الوظائف المتاحة (${positions.length})` : `Open Jobs (${positions.length})`}</span>
               </button>
             </div>
 
@@ -440,19 +414,14 @@ export function ShopDirectoryModal({
                       const balanceAvailable = usingCard ? (bankAccount?.balance ?? 0) : money;
                       const canBuy = openNow && qtyLeft > 0 && (isUnlimitedMoney || balanceAvailable >= unitPrice);
                       return (
-                        <div
-                          key={itemId}
-                          className="p-2.5 rounded-xl bg-[#11243d] border border-white/10 flex items-center justify-between gap-2"
-                        >
+                        <div key={itemId} className="p-2.5 rounded-xl bg-[#11243d] border border-white/10 flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-[#fef3c7] truncate">
                               {isRtl ? def.nameAr : def.nameEn}
                             </div>
                             <div className="text-[10px] text-[#94a3b8] font-num">
                               {isRtl ? 'المتاح:' : 'Stock:'} {qtyLeft} ·{' '}
-                              <span className="text-[#fbbf24] font-bold">
-                                {unitPrice} {isRtl ? 'ج.م' : 'EGP'}
-                              </span>
+                              <span className="text-[#fbbf24] font-bold">{unitPrice} {isRtl ? 'ج.م' : 'EGP'}</span>
                             </div>
                           </div>
                           <button
@@ -479,121 +448,184 @@ export function ShopDirectoryModal({
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col gap-3">
-                  <div className="p-3 rounded-xl bg-[#0f243b] border border-[#22c55e]/35 flex items-center justify-between gap-2 text-xs">
-                    <div>
-                      <div className="font-bold text-[#86efac]">
-                        {isRtl ? 'إحصائيات الشغل:' : 'Work Record:'}
-                      </div>
-                      <div className="text-[#cbd5e1] font-num mt-0.5">
-                        {jobStats.shiftsCompleted} {isRtl ? 'وردية' : 'shifts'} · {jobStats.totalEarned} {isRtl ? 'ج.م إجمالي' : 'EGP earned'}
-                      </div>
+                <div className="flex flex-col gap-2.5">
+                  {shiftMsg && (
+                    <div
+                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                        shiftOk
+                          ? 'bg-[#102e23] border-[#4ade80]/55 text-[#bbf7d0]'
+                          : 'bg-[#3b1515]/70 border-[#ef4444]/55 text-[#fecaca]'
+                      }`}
+                    >
+                      {shiftOk ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                      <span>{shiftMsg}</span>
                     </div>
-                    <div className="font-num text-sm font-extrabold text-[#fbbf24]">
-                      +{biz.shiftPayEgp ?? 100} {isRtl ? 'ج.م' : 'EGP'}
-                    </div>
-                  </div>
+                  )}
 
-                  {!biz.jobRole ? (
-                    <div className="text-xs text-[#94a3b8] py-8 text-center">
-                      {isRtl ? 'المكان ده مش طالب موظفين حالياً.' : 'No open shifts at this location right now.'}
-                    </div>
-                  ) : onApplyForJob && !isHiredHere ? (
-                    <div className="p-4 rounded-xl bg-[#122644] border border-[#f5a623]/45 flex flex-col gap-3">
-                      <div className="text-sm font-extrabold text-[#fef3c7]">
-                        {isRtl ? 'قدّم على وظيفة هنا الأول' : 'Apply for Employment Here'}
-                      </div>
-                      <div className="text-xs text-[#cbd5e1] leading-relaxed">
-                        {isRtl
-                          ? biz.responsibilitiesAr ?? `المسمى الوظيفي: ${biz.jobRole} — ساعات العمل: ${biz.workHoursAr ?? `${biz.openHour}:00 - ${biz.closeHour}:00`}`
-                          : biz.responsibilitiesEn ?? `Role: ${biz.jobRole} — Hours: ${biz.workHoursEn ?? `${biz.openHour}:00 - ${biz.closeHour}:00`}`}
-                      </div>
-                      <div className="flex items-center justify-between text-xs font-num bg-[#0b1829] p-2.5 rounded-lg border border-white/10">
-                        <span className="text-[#93c5fd]">
-                          {isRtl ? `سمعة مطلوبة: ${biz.minReputation ?? 0}` : `Min Reputation: ${biz.minReputation ?? 0}`}
-                        </span>
-                        <span className="text-[#fbbf24] font-bold">
-                          {isRtl ? `سمعتك: ${reputation}` : `Yours: ${reputation}`}
+                  {shiftPos ? (
+                    <div className="p-3.5 rounded-xl bg-[#132944] border border-[#22c55e]/55 flex flex-col gap-3">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-[#4ade80]">
+                        <span>{isRtl ? shiftPos.titleAr : shiftPos.titleEn}</span>
+                        <span className="font-num">
+                          {isRtl ? `مهمة ${shiftTaskIdx + 1} من ${shiftPos.tasks.length}` : `Task ${shiftTaskIdx + 1}/${shiftPos.tasks.length}`}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onApplyForJob(biz)}
-                        className="min-h-[44px] rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] font-extrabold text-sm cursor-pointer"
-                      >
-                        {isRtl ? 'قدّم طلب التوظيف (مقابلة فورية)' : 'Apply & Interview Now'}
-                      </button>
-                    </div>
-                  ) : !shiftActive ? (
-                    <div className="flex flex-col gap-2">
-                      <button
-                        type="button"
-                        disabled={!openNow}
-                        onClick={() => {
-                          setShiftActive(true);
-                          setSelectedAnswer(null);
-                          setShiftMsg('');
-                        }}
-                        className={`min-h-[46px] rounded-xl font-extrabold text-sm ${
-                          openNow
-                            ? 'bg-[#22c55e] hover:bg-[#4ade80] text-[#052e16] cursor-pointer'
-                            : 'bg-white/10 text-white/35 cursor-not-allowed'
-                        }`}
-                      >
-                        {openNow
-                          ? isRtl ? `ابدأ وردية عمل (${biz.shiftPayEgp ?? 100} ج.م)` : `Start Shift (${biz.shiftPayEgp ?? 100} EGP)`
-                          : isRtl ? 'المحل مغلق الآن' : 'Shop Closed'}
-                      </button>
-                      {shiftMsg && (
-                        <div className="p-2.5 rounded-xl bg-[#14532d]/60 border border-[#4ade80]/50 text-xs font-bold text-[#bbf7d0] flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>{shiftMsg}</span>
-                        </div>
-                      )}
+                      <div className="text-xs font-bold text-[#fef3c7]">
+                        {isRtl ? shiftPos.tasks[shiftTaskIdx].promptAr : shiftPos.tasks[shiftTaskIdx].promptEn}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {shiftPos.tasks[shiftTaskIdx].optionsAr.map((optAr, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setSelectedAnswer(idx)}
+                            className={`p-2.5 rounded-xl text-start text-xs font-bold border cursor-pointer ${
+                              selectedAnswer === idx
+                                ? 'bg-[#22c55e]/25 border-[#4ade80] text-[#fef3c7]'
+                                : 'bg-[#0c1a2e] border-white/15 text-[#cbd5e1]'
+                            }`}
+                          >
+                            {isRtl ? optAr : shiftPos.tasks[shiftTaskIdx].optionsEn[idx]}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShiftPos(null);
+                            setShiftTaskIdx(0);
+                            setSelectedAnswer(null);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-white/10 text-xs font-bold text-white cursor-pointer"
+                        >
+                          {isRtl ? 'إلغاء' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedAnswer === null}
+                          onClick={handleSubmitTask}
+                          className="flex-1 min-h-[40px] rounded-xl bg-[#f5a623] text-[#0a1628] text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                        >
+                          {shiftTaskIdx + 1 < shiftPos.tasks.length
+                            ? isRtl ? 'تأكيد المهمة التالية' : 'Submit Next Task'
+                            : isRtl ? `إنهاء الوردية وقبض ${shiftPos.shiftPayEgp} ج.م` : `Finish & Collect ${shiftPos.shiftPayEgp} EGP`}
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <div className="p-3.5 rounded-xl bg-[#132944] border border-[#22c55e]/55 flex flex-col gap-3">
-                      <div className="text-xs font-extrabold text-[#fef3c7]">
-                        {isRtl ? challenge.promptAr : challenge.promptEn}
+                    <>
+                      {/* Position pills */}
+                      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                        {positions.map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedPosId(pos.id);
+                              setShiftMsg('');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer border ${
+                              selectedPos.id === pos.id
+                                ? 'bg-[#173a5a] border-[#4ade80] text-[#fef3c7]'
+                                : 'bg-[#0f2238] border-white/10 text-[#cbd5e1]'
+                            }`}
+                          >
+                            {isRtl ? pos.titleAr : pos.titleEn}
+                          </button>
+                        ))}
                       </div>
-                      <div className="flex flex-col gap-2">
-                        {challenge.options.map((opt, idx) => {
-                          const label =
-                            'optionsTextAr' in challenge && challenge.optionsTextAr
-                              ? isRtl
-                                ? challenge.optionsTextAr[idx]
-                                : challenge.optionsTextEn![idx]
-                              : `${opt} ${isRtl ? 'ج.م' : 'EGP'}`;
-                          return (
+
+                      {/* Selected position card */}
+                      <div className="p-3.5 rounded-xl bg-[#10243d] border border-white/12 flex flex-col gap-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-extrabold text-[#fef3c7]">
+                              {isRtl ? selectedPos.titleAr : selectedPos.titleEn}
+                            </div>
+                            <div className="text-[11px] text-[#cbd5e1] mt-0.5">
+                              {isRtl ? selectedPos.descAr : selectedPos.descEn}
+                            </div>
+                          </div>
+                          <div className="text-end font-num shrink-0">
+                            <div className="text-sm font-black text-[#4ade80]">
+                              {selectedPos.salaryEgp.toLocaleString()} {isRtl ? 'ج.م' : 'EGP'}
+                            </div>
+                            <div className="text-[10px] text-[#fbbf24]">
+                              {formatPaySchedule(selectedPos.paySchedule, lang)} · {selectedPos.shiftPayEgp}/{isRtl ? 'شيفت' : 'shift'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          <div className="p-2 rounded-lg bg-[#091525] border border-white/8">
+                            <div className="text-[#93c5fd] font-bold mb-1">{isRtl ? 'المسؤوليات:' : 'Responsibilities:'}</div>
+                            {(isRtl ? selectedPos.responsibilitiesAr : selectedPos.responsibilitiesEn).map((r) => (
+                              <div key={r} className="text-[#cbd5e1]">• {r}</div>
+                            ))}
+                          </div>
+                          <div className="p-2 rounded-lg bg-[#091525] border border-white/8 font-num">
+                            <div className="text-[#fbbf24] font-bold mb-1">{isRtl ? 'الشروط ومواعيد العمل:' : 'Requirements & Hours:'}</div>
+                            <div className="text-[#cbd5e1]">{isRtl ? `ساعات: ${selectedPos.workHoursAr}` : `Hours: ${selectedPos.workHoursEn}`}</div>
+                            <div className={reputation >= selectedPos.requirements.minReputation ? 'text-[#86efac]' : 'text-[#fca5a5]'}>
+                              {isRtl ? `سمعة: ${reputation}/${selectedPos.requirements.minReputation}` : `Rep: ${reputation}/${selectedPos.requirements.minReputation}`}
+                            </div>
+                            {selectedPos.requirements.minFitness > 0 && (
+                              <div className={fitnessLevel >= selectedPos.requirements.minFitness ? 'text-[#86efac]' : 'text-[#fca5a5]'}>
+                                {isRtl ? `لياقة: ${fitnessLevel}/${selectedPos.requirements.minFitness}` : `Fitness: ${fitnessLevel}/${selectedPos.requirements.minFitness}`}
+                              </div>
+                            )}
+                            {selectedPos.requirements.minShifts > 0 && (
+                              <div className={jobStats.shiftsCompleted >= selectedPos.requirements.minShifts ? 'text-[#86efac]' : 'text-[#fca5a5]'}>
+                                {isRtl ? `خبرة ورديات: ${jobStats.shiftsCompleted}/${selectedPos.requirements.minShifts}` : `Shifts: ${jobStats.shiftsCompleted}/${selectedPos.requirements.minShifts}`}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {isEmployedHereAtPos(selectedPos.id) ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={!openNow}
+                                onClick={() => {
+                                  setShiftPos(selectedPos);
+                                  setShiftTaskIdx(0);
+                                  setSelectedAnswer(null);
+                                  setShiftMsg('');
+                                }}
+                                className="flex-1 min-h-[42px] rounded-xl bg-[#22c55e] hover:bg-[#4ade80] text-[#052e16] text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                              >
+                                {openNow
+                                  ? isRtl ? `ابدأ الوردية (3 مهام · ${selectedPos.shiftPayEgp} ج.م)` : `Start Shift (3 Tasks · ${selectedPos.shiftPayEgp} EGP)`
+                                  : isRtl ? 'المحل مغلق الآن' : 'Shop Closed'}
+                              </button>
+                              {onResignJob && (
+                                <button
+                                  type="button"
+                                  onClick={onResignJob}
+                                  className="px-3 min-h-[42px] rounded-xl bg-[#7f1d1d]/70 hover:bg-[#991b1b] text-[#fecaca] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <LogOut className="w-3.5 h-3.5" />
+                                  <span>{isRtl ? 'استقالة' : 'Resign'}</span>
+                                </button>
+                              )}
+                            </>
+                          ) : (
                             <button
-                              key={String(opt)}
                               type="button"
-                              onClick={() => setSelectedAnswer(opt)}
-                              className={`p-2.5 rounded-xl text-start text-xs font-bold border cursor-pointer ${
-                                selectedAnswer === opt
-                                  ? 'bg-[#22c55e]/25 border-[#4ade80] text-[#fef3c7]'
-                                  : 'bg-[#0c1a2e] border-white/15 text-[#cbd5e1]'
-                              }`}
+                              onClick={() => handleApplyClick(selectedPos)}
+                              className="flex-1 min-h-[42px] rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] text-xs font-extrabold cursor-pointer"
                             >
-                              {label}
+                              {activeEmployment
+                                ? isRtl ? 'قدّم وتبديل لوظيفتك الجديدة' : 'Apply & Switch Job'
+                                : isRtl ? 'تقديم طلب التوظيف (مقابلة حقيقية)' : 'Apply for Position'}
                             </button>
-                          );
-                        })}
+                          )}
+                        </div>
                       </div>
-                      {shiftMsg && <div className="text-xs font-bold text-[#fca5a5]">{shiftMsg}</div>}
-                      <button
-                        type="button"
-                        disabled={selectedAnswer === null}
-                        onClick={handleSubmitShift}
-                        className={`min-h-[42px] rounded-xl text-xs font-extrabold ${
-                          selectedAnswer !== null
-                            ? 'bg-[#f5a623] text-[#0a1628] cursor-pointer'
-                            : 'bg-white/10 text-white/35 cursor-not-allowed'
-                        }`}
-                      >
-                        {isRtl ? 'سلّم المهمة واقبض' : 'Submit Task & Get Paid'}
-                      </button>
-                    </div>
+                    </>
                   )}
                 </div>
               )}

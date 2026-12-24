@@ -217,6 +217,8 @@ export class MefakEngine {
   private transitionTimer = 0;
   private transitionStartPos = new THREE.Vector3();
   private transitionEndPos = new THREE.Vector3();
+  private exitGraceVehId: string | null = null;
+  private exitGraceTimer = 0;
   private lastFuelReport = 0;
   private lastTelemetryReport = 0;
   private liveFuel = 100;
@@ -650,15 +652,29 @@ export class MefakEngine {
     const vehId = this.state.activeVehicleId;
     if (!vehId || this.driveTransition !== 'none') return;
     const entry = this.spawnedVehicles.get(vehId);
-    this.detachPlayerFromVehicle();
     this.driveSpeed = 0;
+    this.driveInput = { throttle: 0, brake: 0, steer: 0 };
+    this.joyVec.x = 0;
+    this.joyVec.y = 0;
     this.engineOn = false;
+    this.reverseMode = false;
     this.audio.updateEngineSound(null, false, 0);
     this.audio.playSfx('door');
     const exitSpot = this.getSafeExitSpot(vehId);
     if (entry) {
-      this.transitionStartPos.copy(entry.mesh.position);
+      // Begin smoothly from the bike/car seat toward the verified clear spot outside
+      this.transitionStartPos.set(entry.mesh.position.x, 0.22, entry.mesh.position.z);
+      this.playerPos.set(exitSpot.x, 0.16, exitSpot.z);
+      this.detachPlayerFromVehicle();
+      this.playerRig.group.position.copy(this.transitionStartPos);
+      // Face player gently outward from vehicle
+      const outAngle = Math.atan2(exitSpot.x - entry.mesh.position.x, exitSpot.z - entry.mesh.position.z);
+      this.playerYaw = outAngle + Math.PI;
+      this.playerRig.group.rotation.y = outAngle;
       this.callbacks.onVehiclePosUpdate?.(vehId, entry.mesh.position.x, entry.mesh.position.z, entry.mesh.rotation.y);
+    } else {
+      this.detachPlayerFromVehicle();
+      this.transitionStartPos.copy(this.playerPos);
     }
     this.callbacks.onVehicleFuelUpdate?.(vehId, this.liveFuel);
     this.transitionEndPos.set(exitSpot.x, 0.16, exitSpot.z);
@@ -772,16 +788,51 @@ export class MefakEngine {
   public getSafeExitSpot(vehId: string): { x: number; z: number } {
     const e = this.spawnedVehicles.get(vehId);
     if (!e) return { x: this.playerPos.x, z: this.playerPos.z };
-    const sideDist = e.halfW + 0.95;
-    const candidates = [
-      { x: e.mesh.position.x + Math.cos(e.mesh.rotation.y) * sideDist, z: e.mesh.position.z - Math.sin(e.mesh.rotation.y) * sideDist },
-      { x: e.mesh.position.x - Math.cos(e.mesh.rotation.y) * sideDist, z: e.mesh.position.z + Math.sin(e.mesh.rotation.y) * sideDist },
-      { x: e.mesh.position.x, z: e.mesh.position.z + e.halfD + 1.0 },
+    const cx = e.mesh.position.x;
+    const cz = e.mesh.position.z;
+    const yaw = e.mesh.rotation.y;
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    const sideNear = Math.max(1.25, e.halfW + 0.88);
+    const sideFar = Math.max(1.9, e.halfW + 1.45);
+    const fbNear = Math.max(1.75, e.halfD + 0.95);
+
+    // Check side/rear/front/diagonal spots against static walls AND all other vehicles/traffic!
+    const candidates: { x: number; z: number }[] = [
+      { x: cx - rightX * sideNear, z: cz - rightZ * sideNear }, // Left side (standard dismount)
+      { x: cx + rightX * sideNear, z: cz + rightZ * sideNear }, // Right side
+      { x: cx - rightX * sideFar, z: cz - rightZ * sideFar },
+      { x: cx + rightX * sideFar, z: cz + rightZ * sideFar },
+      { x: cx - fwdX * fbNear, z: cz - fwdZ * fbNear }, // Rear
+      { x: cx + fwdX * fbNear, z: cz + fwdZ * fbNear }, // Front
+      { x: cx - rightX * sideNear - fwdX * 1.1, z: cz - rightZ * sideNear - fwdZ * 1.1 },
+      { x: cx + rightX * sideNear - fwdX * 1.1, z: cz + rightZ * sideNear - fwdZ * 1.1 },
+      { x: cx - rightX * sideNear + fwdX * 1.1, z: cz - rightZ * sideNear + fwdZ * 1.1 },
+      { x: cx + rightX * sideNear + fwdX * 1.1, z: cz + rightZ * sideNear + fwdZ * 1.1 },
     ];
+
+    for (const c of candidates) {
+      if (!this.collidesAny(c.x, c.z, 0.44, 0.44, vehId)) return c;
+    }
+
+    // Expanding radial ring search up to 4.8m so player can never spawn inside walls/vehicles/bike
+    for (let radius = 2.4; radius <= 4.8; radius += 0.8) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const tx = cx + Math.cos(a) * radius;
+        const tz = cz + Math.sin(a) * radius;
+        if (!this.collidesAny(tx, tz, 0.44, 0.44, vehId)) return { x: tx, z: tz };
+      }
+    }
+
+    // Last resort: check static-only clearance outside vehicle body
     for (const c of candidates) {
       if (!this.collidesStatic(c.x, c.z, 0.4)) return c;
     }
-    return { x: e.mesh.position.x, z: e.mesh.position.z };
+    return { x: cx - rightX * sideNear, z: cz - rightZ * sideNear };
   }
 
   /** Enter a furnished walk-in 3D interior matched to a real building function. */
@@ -2018,18 +2069,29 @@ export class MefakEngine {
           }
         } else if (this.driveTransition === 'exiting') {
           this.transitionTimer += dt;
-          const p = Math.min(1, this.transitionTimer / 0.4);
+          const p = Math.min(1, this.transitionTimer / 0.36);
           const ease = p * (2 - p);
           this.playerRig.group.visible = true;
           this.playerRig.group.position.lerpVectors(this.transitionStartPos, this.transitionEndPos, ease);
-          this.playerRig.group.position.y = 0.16 + Math.sin(p * Math.PI) * 0.22;
+          this.playerRig.group.position.y = 0.16 + Math.sin(p * Math.PI) * 0.2;
           this.playerRig.updatePose('walk', this.elapsed * 1.4, 0);
+          this.playerPos.copy(this.transitionEndPos);
           if (p >= 1) {
-            this.driveTransition = 'none';
-            this.playerPos.copy(this.transitionEndPos);
             const doneId = veh.id;
             const ex = this.transitionEndPos.x;
             const ez = this.transitionEndPos.z;
+            this.driveTransition = 'none';
+            this.playerPos.set(ex, 0.16, ez);
+            this.playerRig.group.position.set(ex, 0.16, ez);
+            this.exitGraceVehId = doneId;
+            this.exitGraceTimer = 2.0;
+            this.state.activeVehicleId = null;
+            this.driveSpeed = 0;
+            this.driveInput = { throttle: 0, brake: 0, steer: 0 };
+            this.joyVec.x = 0;
+            this.joyVec.y = 0;
+            this.callbacks.onDriveTelemetry?.(null);
+            this.callbacks.onPlayerPosChange({ x: ex, y: 0.16, z: ez, yaw: this.playerYaw });
             this.callbacks.onExitVehicleComplete?.(doneId, ex, ez);
           }
         } else {
@@ -2220,9 +2282,11 @@ export class MefakEngine {
         // Keep engine sound synced
         this.audio.updateEngineSound(vType, this.engineOn && this.driveTransition === 'none', speedNorm);
 
-        // Keep player coordinates synced with vehicle
-        this.playerPos.set(entry.mesh.position.x, 0.2, entry.mesh.position.z);
-        this.playerYaw = entry.mesh.rotation.y + Math.PI;
+        // Keep player coordinates synced with vehicle ONLY while actively riding/entering (never overwrite exit spot!)
+        if (this.driveTransition !== 'exiting' && this.state.activeVehicleId === veh.id) {
+          this.playerPos.set(entry.mesh.position.x, 0.2, entry.mesh.position.z);
+          this.playerYaw = entry.mesh.rotation.y + Math.PI;
+        }
 
         // 3-Mode collision-safe vehicle camera: chase | close | interior
         if (this.vehicleCamMode === 'interior' && rig?.interiorCamPos && rig?.interiorLookAt && this.driveTransition === 'none') {
@@ -2305,8 +2369,20 @@ export class MefakEngine {
         const dx = (_forward.x * moveF + _right.x * moveR) * speed;
         const dz = (_forward.z * moveF + _right.z * moveR) * speed;
 
-        if (!this.collidesAny(this.playerPos.x + dx, this.playerPos.z)) this.playerPos.x += dx;
-        if (!this.collidesAny(this.playerPos.x, this.playerPos.z + dz)) this.playerPos.z += dz;
+        // Temporary grace ignore for the just-exited vehicle so player can never snag on its collider
+        if (this.exitGraceTimer > 0) {
+          this.exitGraceTimer = Math.max(0, this.exitGraceTimer - dt);
+          if (this.exitGraceVehId) {
+            const gVeh = this.spawnedVehicles.get(this.exitGraceVehId);
+            if (!gVeh || Math.hypot(this.playerPos.x - gVeh.mesh.position.x, this.playerPos.z - gVeh.mesh.position.z) > gVeh.halfW + 1.55) {
+              this.exitGraceVehId = null;
+              this.exitGraceTimer = 0;
+            }
+          }
+        }
+        const ignoreVehId = this.exitGraceTimer > 0 ? (this.exitGraceVehId ?? undefined) : undefined;
+        if (!this.collidesAny(this.playerPos.x + dx, this.playerPos.z, 0.42, 0.42, ignoreVehId)) this.playerPos.x += dx;
+        if (!this.collidesAny(this.playerPos.x, this.playerPos.z + dz, 0.42, 0.42, ignoreVehId)) this.playerPos.z += dz;
 
         this.footstepTimer -= dt;
         if (this.footstepTimer <= 0) {
