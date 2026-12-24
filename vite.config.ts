@@ -12,16 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'apple-touch-icon.png',
-          'icon.svg',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'screenshot-wide.png',
-          'screenshot-mobile.png',
-        ],
+        includeManifestIcons: false,
         manifest: {
           id: '/',
           name: 'MEFAK — مِفَك',
@@ -31,6 +22,7 @@ export default defineConfig(() => {
           theme_color: '#081221',
           background_color: '#081221',
           display: 'standalone',
+          display_override: ['fullscreen', 'standalone'],
           orientation: 'landscape',
           start_url: '/',
           scope: '/',
@@ -70,12 +62,13 @@ export default defineConfig(() => {
               src: '/screenshot-mobile.png',
               sizes: '720x1280',
               type: 'image/png',
+              form_factor: 'narrow',
               label: 'MEFAK Mobile App',
             },
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           runtimeCaching: [
             {

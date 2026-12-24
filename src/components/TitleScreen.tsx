@@ -13,7 +13,7 @@ interface TitleScreenProps {
   onToggleLanguage: () => void;
 }
 
-const LOGO_URL = '/assets/aistudio/file_000000009b608210ad604b6fd0912803_fbc58273.png';
+const LOGO_URL = '/assets/aistudio/file_0000000060949210af4ce66e05fdd42b_43078105.png';
 
 export function TitleScreen({
   lang,
