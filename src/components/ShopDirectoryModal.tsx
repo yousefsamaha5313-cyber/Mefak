@@ -28,6 +28,7 @@ import {
   ShopCategoryId,
   WaypointState,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface ShopDirectoryModalProps {
   lang: Language;
@@ -212,6 +213,7 @@ export function ShopDirectoryModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#122644] border-b border-white/10 gap-2">
           <div className="flex items-center gap-2">
+            <MefakBrandLogo size="sm" />
             <Store className="w-5 h-5 text-[#f5a623]" />
             <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
               {isRtl ? 'محلات ووظائف مدينة الإسماعيلية' : 'Ismailia Shops & Jobs'}

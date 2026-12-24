@@ -7,6 +7,7 @@ import {
   Language,
   OwnedBusinessState,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface BusinessManagerModalProps {
   lang: Language;
@@ -49,7 +50,8 @@ export function BusinessManagerModal({
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-45 flex items-center justify-center safe-pad-modal bg-black/75">
       <div className="w-full max-w-4xl h-[min(90dvh,600px)] flex flex-col rounded-2xl bg-[#0b1829] border-2 border-[#eab308]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 bg-[#17213a] border-b border-white/10">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Building2 className="w-5 h-5 text-[#facc15]" />
             <h2 className="text-base font-extrabold text-[#fef3c7]">
               {isRtl ? 'إدارة محلاتي وأعمالي' : 'My Businesses Manager'}

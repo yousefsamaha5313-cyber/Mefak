@@ -33,6 +33,7 @@ import {
 import { t } from '../data/i18n';
 import { PROPERTY_CATALOG } from '../data/properties';
 import { GameMode, Language, OwnedVehicle, TaxiRideState, WaypointState } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 type MapCategory = 'all' | 'banks' | 'atms' | 'police' | 'health' | 'gyms' | 'shops' | 'properties' | 'landmarks';
 
@@ -248,6 +249,7 @@ export function CityMapModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2.5 bg-[#122644] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
+            <MefakBrandLogo size="sm" />
             {tab === 'taxi' ? (
               <CarTaxiFront className="w-5 h-5 text-[#facc15] shrink-0" />
             ) : (

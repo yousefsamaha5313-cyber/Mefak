@@ -1,6 +1,7 @@
 import { Play, Save, Settings, Home, Wrench, MapPin, LogOut, Coffee } from 'lucide-react';
 import { t } from '../data/i18n';
 import { Language, PlayerZone } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface PauseModalProps {
   lang: Language;
@@ -28,9 +29,10 @@ export function PauseModal({
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/72">
       <div className="w-full max-w-sm rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/55 p-5 shadow-2xl flex flex-col gap-3">
-        <div className="text-center pb-2 border-b border-white/10">
-          <h2 className="text-2xl font-extrabold text-[#fbbf24]">{t(lang, 'pause')}</h2>
-          <div className="text-xs text-[#cbd5e1] mt-1 font-num">
+        <div className="text-center pb-2 border-b border-white/10 flex flex-col items-center gap-1.5">
+          <MefakBrandLogo size="md" />
+          <h2 className="text-2xl font-extrabold text-[#fbbf24] leading-tight">{t(lang, 'pause')}</h2>
+          <div className="text-xs text-[#cbd5e1] font-num">
             {t(lang, 'rep')}: {reputation} · {t(lang, 'jobsDone')}: {jobsCompleted}
           </div>
         </div>

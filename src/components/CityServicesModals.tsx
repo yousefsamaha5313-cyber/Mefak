@@ -24,6 +24,7 @@ import {
   Language,
   WaypointState,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface JobFinderModalProps {
   lang: Language;
@@ -73,6 +74,7 @@ export function JobFinderModal({
       <div className="w-full max-w-4xl h-[min(90dvh,600px)] flex flex-col rounded-2xl bg-[#0b1829] border-2 border-[#22c55e]/55 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 bg-[#10263f] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Briefcase className="w-5 h-5 text-[#4ade80]" />
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
@@ -276,6 +278,7 @@ export function CityServicesDirectoryModal({
       <div className="w-full max-w-4xl h-[min(90dvh,600px)] flex flex-col rounded-2xl bg-[#0b1829] border-2 border-[#38bdf8]/55 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 bg-[#10263f] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Building2 className="w-5 h-5 text-[#38bdf8]" />
             <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
               {isRtl ? 'دليل خدمات ومباني مدينة الإسماعيلية' : 'Ismailia Services & Buildings Directory'}

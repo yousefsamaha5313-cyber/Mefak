@@ -39,6 +39,7 @@ import {
 } from '../types';
 import { MULTIMETER_MODES } from '../game/multimeter3D';
 import { HandheldToolTelemetry, TOOL_SLOTS } from '../game/handTools3D';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface RepairWorkbenchHUDProps {
   lang: Language;
@@ -192,8 +193,9 @@ export function RepairWorkbenchHUD({
               <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
               <span>{t(lang, 'exitBench')}</span>
             </button>
-            <div className="bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-3 py-2 text-xs font-bold text-[#fbbf24]">
-              {activeJob ? (isRtl ? activeJob.titleAr : activeJob.titleEn) : t(lang, 'workbenchTitle')}
+            <div className="bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-xs font-bold text-[#fbbf24]">
+              <MefakBrandLogo size="xs" bordered={false} />
+              <span>{activeJob ? (isRtl ? activeJob.titleAr : activeJob.titleEn) : t(lang, 'workbenchTitle')}</span>
             </div>
 
             {/* After first mission: optional Hint button (never automatic!) */}

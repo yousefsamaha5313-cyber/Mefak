@@ -35,6 +35,7 @@ import {
   WeatherType,
 } from '../types';
 import { getWeatherLabel, t } from '../data/i18n';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface GameHUDProps {
   lang: Language;
@@ -193,7 +194,8 @@ export function GameHUD({
       <div className="flex items-start justify-between gap-2">
         {/* Top Start: Money, Time/Weather, Location & Objective */}
         <div className="pointer-events-auto flex flex-col gap-1.5 max-w-[290px]">
-          <div className="flex flex-wrap items-center gap-2 bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 bg-[#0a1628]/90 border border-[#f5a623]/35 rounded-xl px-2.5 py-1.5">
+            <MefakBrandLogo size="xs" bordered={false} />
             <span className="font-num text-sm font-bold text-[#fbbf24]">
               {unlimited ? '∞' : money.toLocaleString()} {t(lang, 'egp')}
             </span>

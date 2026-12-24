@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MEFAK_BRAND } from '../data/branding';
 
 export interface ProceduralTextures {
   // Existing SRGB albedo maps (preserved for full compatibility)
@@ -22,6 +23,7 @@ export interface ProceduralTextures {
   signAhwa: THREE.CanvasTexture;
   signGrocery: THREE.CanvasTexture;
   signBakery: THREE.CanvasTexture;
+  officialLogo: THREE.Texture;
 
   // New PBR normal / roughness / detail maps
   asphaltNormal: THREE.DataTexture;
@@ -1238,10 +1240,16 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     })(),
     signWorkshop: reg(
       finalizeSRGB(
-        createShopSign('#0f2342', '#f5a623', 'ورشة مِفَك', 'تصليح راديو وإلكترونيات', '#fbbf24', '#f8fafc'),
+        createShopSign('#080a0f', '#f5a623', 'ورشة مِفَك', 'تصليح راديو وإلكترونيات', '#fbbf24', '#f8fafc'),
         aniso
       )
     ),
+    officialLogo: (() => {
+      const tex = new THREE.TextureLoader().load(MEFAK_BRAND.logoUrl);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = aniso;
+      return reg(tex);
+    })(),
     signAhwa: reg(
       finalizeSRGB(
         createShopSign('#4a1c11', '#eab308', 'قهوة المعلم', 'شاي • قهوة • سحلب • كركديه', '#fde68a', '#fef3c7'),

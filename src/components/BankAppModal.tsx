@@ -19,6 +19,7 @@ import {
   Language,
   WaypointState,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface BankAppModalProps {
   lang: Language;
@@ -74,6 +75,7 @@ export function BankAppModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#0c2440] border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Landmark className="w-5 h-5 text-[#38bdf8]" />
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
@@ -243,7 +245,10 @@ export function BankAppModal({
               <div className="flex flex-col gap-3">
                 <div className={`p-5 rounded-2xl border shadow-xl relative overflow-hidden ${bankAccount.cardFrozen ? 'bg-[#334155] border-[#f87171]' : 'bg-[#0f3460] border-[#38bdf8]/70'}`}>
                   <div className="flex items-center justify-between text-[11px] font-bold text-[#bae6fd]">
-                    <span>MEFAK · ISMAILIA BANK</span>
+                    <div className="flex items-center gap-2">
+                      <MefakBrandLogo size="xs" bordered={false} />
+                      <span>MEFAK · ISMAILIA BANK</span>
+                    </div>
                     <CreditCard className="w-5 h-5 text-[#fde047]" />
                   </div>
                   <div className="mt-5 font-num text-lg sm:text-xl font-extrabold tracking-widest text-white">

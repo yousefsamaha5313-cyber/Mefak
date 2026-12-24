@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, CreditCard, CheckCircle2, AlertCircle } from 'lucide-react';
 import { AtmLocationDef, BankAccountState, Language } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface AtmModalProps {
   lang: Language;
@@ -74,9 +75,12 @@ export function AtmModal({
       <div className="w-full max-w-md rounded-3xl bg-[#1e293b] border-4 border-[#64748b] shadow-2xl overflow-hidden flex flex-col">
         {/* ATM Top Bezel */}
         <div className="px-4 py-3 bg-[#0f172a] border-b border-white/10 flex items-center justify-between">
-          <div>
-            <div className="text-xs font-extrabold text-[#38bdf8]">{isRtl ? atm.bankNameAr : atm.bankNameEn}</div>
-            <div className="text-[10px] text-[#94a3b8]">{isRtl ? atm.nameAr : atm.nameEn}</div>
+          <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
+            <div>
+              <div className="text-xs font-extrabold text-[#38bdf8]">{isRtl ? atm.bankNameAr : atm.bankNameEn}</div>
+              <div className="text-[10px] text-[#94a3b8]">{isRtl ? atm.nameAr : atm.nameEn}</div>
+            </div>
           </div>
           <button type="button" onClick={onClose} className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-white cursor-pointer">
             <X className="w-4 h-4" />

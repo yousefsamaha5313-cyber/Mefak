@@ -3,6 +3,7 @@ import { X, Car, Bike, Wrench, Trash2, MapPin } from 'lucide-react';
 import { calculateResaleValue, VEHICLE_BY_ID, VEHICLE_CATALOG } from '../data/vehicles';
 import { t } from '../data/i18n';
 import { GameMode, Language, OwnedVehicle, VehicleType } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface VehiclesAppModalProps {
   lang: Language;
@@ -40,6 +41,7 @@ export function VehiclesAppModal({
       <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#06b6d4]/55 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#0f2942] border-b border-white/10">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Car className="w-5 h-5 text-[#22d3ee]" />
             <div>
               <h2 className="text-lg font-extrabold text-[#fef3c7]">{isRtl ? 'عربيتي — معرض وجراج' : 'My Ride — Vehicles & Garage'}</h2>

@@ -13,6 +13,7 @@ import { ItemVisual } from './ItemVisual';
 import { STORE_ITEMS } from '../data/catalog';
 import { t } from '../data/i18n';
 import { GameMode, Language, StoreCategory, StoreItemDef } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface StoreModalProps {
   lang: Language;
@@ -56,8 +57,9 @@ export function StoreModal({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-[#f5a623]/30">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#f5a623] flex items-center justify-center">
-              <ShoppingBag className="w-5 h-5 text-[#0a1628]" />
+            <MefakBrandLogo size="md" />
+            <div className="w-9 h-9 rounded-xl bg-[#f5a623] flex items-center justify-center">
+              <ShoppingBag className="w-4 h-4 text-[#0a1628]" />
             </div>
             <div>
               <h2 className="text-lg font-extrabold text-[#fef3c7]">{t(lang, 'store')}</h2>

@@ -19,6 +19,7 @@ import {
   PropertyType,
   WaypointState,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 /** Bespoke architectural SVG illustration per property (zero external broken image URLs!) */
 function PropertyVisual({ prop, preset = 'exterior' }: { prop: PropertyDef; preset?: string }) {
@@ -178,6 +179,7 @@ export function RealEstateAppsModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#17213a] border-b border-white/10 gap-2">
           <div className="flex items-center gap-2">
+            <MefakBrandLogo size="xs" />
             <Home className="w-5 h-5 text-[#c084fc]" />
             <h2 className="text-sm sm:text-base font-extrabold text-[#fef3c7]">
               {appMode === 'buyany' ? (isRtl ? 'اشتريني — BUYANY' : 'BUYANY Marketplace') : isRtl ? 'بيعني — SELLANY' : 'SELLANY Listings'}

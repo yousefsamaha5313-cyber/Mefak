@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { Play, RotateCcw, Settings, Sparkles, Briefcase, Globe, Maximize2 } from 'lucide-react';
 import { GameMode, Language } from '../types';
 import { t } from '../data/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface TitleScreenProps {
   lang: Language;
@@ -13,8 +13,6 @@ interface TitleScreenProps {
   onToggleLanguage: () => void;
 }
 
-const LOGO_URL = '/assets/aistudio/file_0000000060949210af4ce66e05fdd42b_43078105.png';
-
 export function TitleScreen({
   lang,
   hasSave,
@@ -23,7 +21,6 @@ export function TitleScreen({
   onOpenSettings,
   onToggleLanguage,
 }: TitleScreenProps) {
-  const [logoError, setLogoError] = useState(false);
   const isRtl = lang === 'ar-eg';
 
   const requestLandscapeFullscreen = async () => {
@@ -82,19 +79,7 @@ export function TitleScreen({
       <div className="flex flex-row items-center justify-between gap-3 sm:gap-6 my-auto max-w-5xl w-full mx-auto max-h-[calc(100dvh-6.25rem)]">
         <div className="pointer-events-auto flex flex-col items-start text-start max-w-[410px] w-full bg-[#0a1628]/88 border border-[#f5a623]/35 rounded-2xl p-3.5 sm:p-5 shadow-2xl">
           <div className="flex items-center gap-3 mb-3">
-            {!logoError ? (
-              <img
-                src={LOGO_URL}
-                alt="MEFAK مِفَك Logo"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-                className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#f5a623]/70 shadow-lg shrink-0"
-              />
-            ) : (
-              <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl bg-[#162d50] border-2 border-[#f5a623] flex items-center justify-center shrink-0">
-                <span className="text-xl sm:text-2xl font-extrabold text-[#f5a623]">مِفَك</span>
-              </div>
-            )}
+            <MefakBrandLogo size="hero" />
             <div className="min-w-0">
               <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[#fbbf24] leading-tight">
                 {t(lang, 'gameTitle')}

@@ -2,6 +2,8 @@ import { Settings, X, Trash2 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { t } from '../data/i18n';
 import { CameraView, ControlScheme, GameMode, GameSettings, GraphicsQuality, Language } from '../types';
+import { MEFAK_BRAND } from '../data/branding';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface SettingsModalProps {
   mode: GameMode;
@@ -39,6 +41,7 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
       <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/45 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-white/10">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Settings className="w-5 h-5 text-[#fbbf24]" />
             <h2 className="text-lg font-extrabold text-[#fef3c7]">{t(lang, 'settings')}</h2>
           </div>
@@ -289,6 +292,27 @@ export function SettingsModal({ mode, settings, onChange, onResetSave, onClose }
                 onChange={(e) => upd({ uiScale: parseFloat(e.target.value) })}
                 className="w-full accent-[#f5a623] cursor-pointer"
               />
+            </div>
+          </div>
+
+          {/* Official Brand About & Credits */}
+          <div className="p-3.5 rounded-xl bg-[#081221] border border-[#f5a623]/30 flex items-center gap-3">
+            <MefakBrandLogo size="md" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold text-[#fbbf24]">
+                  {isRtl ? MEFAK_BRAND.nameAr : MEFAK_BRAND.nameEn}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[#f5a623]/20 text-[#fde68a] font-num text-[10px] font-bold">
+                  v{MEFAK_BRAND.version}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#cbd5e1] mt-0.5">
+                {isRtl ? MEFAK_BRAND.fullTitleAr : MEFAK_BRAND.fullTitleEn}
+              </p>
+              <p className="text-[10px] text-[#94a3b8]">
+                {isRtl ? MEFAK_BRAND.taglineAr : MEFAK_BRAND.taglineEn}
+              </p>
             </div>
           </div>
 

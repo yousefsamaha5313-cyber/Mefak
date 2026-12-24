@@ -2,6 +2,7 @@ import { X, Wrench, Paintbrush, Gauge, CircleDot, DollarSign, Fuel } from 'lucid
 import { calculateResaleValue, PAINT_SWATCHES, VEHICLE_BY_ID, WHEEL_OPTIONS } from '../data/vehicles';
 import { t } from '../data/i18n';
 import { GameMode, Language, OwnedVehicle, WheelStyle } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface GarageModalProps {
   lang: Language;
@@ -71,6 +72,7 @@ export function GarageModal({
       <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f97316]/60 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#2a1a10] border-b border-white/10">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <Wrench className="w-5 h-5 text-[#fb923c]" />
             <div>
               <h2 className="text-lg font-extrabold text-[#fef3c7]">{isRtl ? 'جراج وميكانيكا مِفَك' : 'MEFAK Repair & Custom Garage'}</h2>

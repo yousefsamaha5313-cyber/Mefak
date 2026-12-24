@@ -35,6 +35,7 @@ import {
   RepairJob,
   WeatherType,
 } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface PhoneModalProps {
   lang: Language;
@@ -126,6 +127,7 @@ export function PhoneModal({
             <div className="flex-1 flex flex-row items-center gap-4 p-3 sm:p-4 overflow-hidden">
               {/* Start side: Hero clock, date, weather & balance */}
               <div className="w-[34%] min-w-[162px] flex flex-col items-center justify-center text-center shrink-0">
+                <MefakBrandLogo size="md" className="mb-2" />
                 <div className="font-num text-4xl sm:text-5xl font-bold text-white drop-shadow leading-none">
                   {pad2(time.hour)}:{pad2(time.minute)}
                 </div>
@@ -198,9 +200,10 @@ export function PhoneModal({
                 <button
                   type="button"
                   onClick={() => setSubApp('home')}
-                  className="flex items-center gap-1 text-xs font-bold text-[#fbbf24] cursor-pointer"
+                  className="flex items-center gap-1.5 text-xs font-bold text-[#fbbf24] cursor-pointer"
                 >
                   <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
+                  <MefakBrandLogo size="xs" bordered={false} />
                   <span>{t(lang, 'phone')}</span>
                 </button>
                 <span className="text-xs font-bold text-white">

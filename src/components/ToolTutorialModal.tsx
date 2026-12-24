@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Wrench, CheckCircle2, BookOpen } from 'lucide-react';
 import { TOOL_TUTORIALS } from '../data/tutorials';
 import { Language, ToolTutorialId } from '../types';
+import { MefakBrandLogo } from './MefakBrandLogo';
 
 interface ToolTutorialModalProps {
   lang: Language;
@@ -27,6 +28,7 @@ export function ToolTutorialModal({
       <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#0c1a2e] border-2 border-[#f5a623]/65 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#122644] border-b border-white/10">
           <div className="flex items-center gap-2.5">
+            <MefakBrandLogo size="sm" />
             <BookOpen className="w-5 h-5 text-[#fbbf24]" />
             <h2 className="text-lg font-extrabold text-[#fef3c7]">
               {isRtl ? 'شرح عدد التصليح خطوة بخطوة' : 'Repair Tool Guide'}

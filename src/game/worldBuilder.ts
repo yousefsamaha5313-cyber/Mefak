@@ -773,7 +773,24 @@ export function buildEgyptianWorld(
     post.position.set(lx, 1.6, lz);
     worldGroup.add(post);
   });
-  worldGroup.add(garageSign);
+  const garageLogoFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 1.12, 1.12),
+    archMats.darkMetalMat
+  );
+  garageLogoFrame.position.set(7.09, 3.55, -9.55);
+  const garageLogoFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.02, 1.02),
+    new THREE.MeshStandardMaterial({
+      map: textures.officialLogo,
+      emissive: 0xffffff,
+      emissiveMap: textures.officialLogo,
+      emissiveIntensity: 0.16,
+      roughness: 0.3,
+    })
+  );
+  garageLogoFace.rotation.y = -Math.PI / 2;
+  garageLogoFace.position.set(6.99, 3.55, -9.55);
+  worldGroup.add(garageSign, garageLogoFrame, garageLogoFace);
   interactives.push({
     prompt: { id: 'garage_bay', labelAr: 'جراج مِفَك (صيانة وتعديل عربيتك)', labelEn: 'Repair Garage & Custom Shop', actionType: 'garage_bay', icon: 'wrench', distance: 0 },
     pos: new THREE.Vector3(8.5, 1.0, -12.8),
@@ -1124,7 +1141,37 @@ export function buildEgyptianWorld(
     })
   );
   wsSign.position.set(7.08, 3.55, -5.0);
-  worldGroup.add(wsSignFrame, wsSign);
+  // Official MEFAK emblem plaque beside main workshop entrance sign (1:1 aspect ratio)
+  const wsLogoFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.26, 1.26), archMats.darkMetalMat);
+  wsLogoFrame.position.set(7.1, 3.55, -2.08);
+  const wsLogoFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.14, 1.14),
+    new THREE.MeshStandardMaterial({
+      map: textures.officialLogo,
+      emissive: 0xffffff,
+      emissiveMap: textures.officialLogo,
+      emissiveIntensity: 0.2,
+      roughness: 0.28,
+    })
+  );
+  wsLogoFace.rotation.y = -Math.PI / 2;
+  wsLogoFace.position.set(6.97, 3.55, -2.08);
+  // Official MEFAK framed wall emblem inside workshop above the workbench
+  const wsWallLogoFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.42, 1.42), archMats.darkMetalMat);
+  wsWallLogoFrame.position.set(15.22, 2.38, -5.0);
+  const wsWallLogoFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.3, 1.3),
+    new THREE.MeshStandardMaterial({
+      map: textures.officialLogo,
+      emissive: 0xffffff,
+      emissiveMap: textures.officialLogo,
+      emissiveIntensity: 0.14,
+      roughness: 0.32,
+    })
+  );
+  wsWallLogoFace.rotation.y = -Math.PI / 2;
+  wsWallLogoFace.position.set(15.17, 2.38, -5.0);
+  worldGroup.add(wsSignFrame, wsSign, wsLogoFrame, wsLogoFace, wsWallLogoFrame, wsWallLogoFace);
 
   const wsDoorPivot = new THREE.Group();
   wsDoorPivot.position.set(7.4, 0.16, -5.9);

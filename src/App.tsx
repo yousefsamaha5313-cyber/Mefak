@@ -51,6 +51,7 @@ import { MefakAudioEngine } from './game/audio';
 import { MefakEngine } from './game/EngineController';
 import { HandheldToolTelemetry } from './game/handTools3D';
 import { TitleScreen } from './components/TitleScreen';
+import { MefakBrandLogo } from './components/MefakBrandLogo';
 import { GameHUD } from './components/GameHUD';
 import { CoffeeShopModal } from './components/CoffeeShopModal';
 import { StoreModal } from './components/StoreModal';
@@ -3503,9 +3504,7 @@ export default function App() {
         dir={isRtl ? 'rtl' : 'ltr'}
         className="rotate-device-overlay fixed inset-0 z-[100] bg-[#081221] flex-col items-center justify-center gap-4 p-6 text-center"
       >
-        <div className="w-16 h-10 rounded-xl border-2 border-[#f5a623] flex items-center justify-center shadow-lg">
-          <span className="text-lg font-extrabold text-[#fbbf24]">مِفَك</span>
-        </div>
+        <MefakBrandLogo size="lg" />
         <h2 className="text-xl font-extrabold text-[#fef3c7]">
           {isRtl ? 'لف الموبايل بالعرض للعب' : 'Rotate Device to Landscape'}
         </h2>
