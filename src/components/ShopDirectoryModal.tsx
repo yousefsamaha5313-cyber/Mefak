@@ -8,6 +8,9 @@ import {
   Clock,
   CheckCircle2,
   Building2,
+  CreditCard,
+  Banknote,
+  DoorOpen,
 } from 'lucide-react';
 import { ALL_ITEMS_BY_ID } from '../data/catalog';
 import {
@@ -17,6 +20,7 @@ import {
 } from '../data/businesses';
 import { CITY_DISTRICTS } from '../data/cityMap';
 import {
+  BankAccountState,
   BusinessCatalogDef,
   JobStats,
   Language,
@@ -34,7 +38,13 @@ interface ShopDirectoryModalProps {
   shopStocks: Record<string, Record<string, number>>;
   ownedBusinesses: Record<string, OwnedBusinessState>;
   jobStats: JobStats;
+  reputation?: number;
+  hiredBusinessIds?: string[];
+  bankAccount?: BankAccountState;
   onBuyItem: (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => void;
+  onBuyItemWithCard?: (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => void;
+  onApplyForJob?: (biz: BusinessCatalogDef) => void;
+  onEnterInterior?: (biz: BusinessCatalogDef) => void;
   onCompleteJobShift: (biz: BusinessCatalogDef, payEgp: number) => void;
   onSetWaypoint: (wp: WaypointState) => void;
   onOpenBusinessManager: (bizId: string) => void;
@@ -50,7 +60,13 @@ export function ShopDirectoryModal({
   shopStocks,
   ownedBusinesses,
   jobStats,
+  reputation = 0,
+  hiredBusinessIds = [],
+  bankAccount,
   onBuyItem,
+  onBuyItemWithCard,
+  onApplyForJob,
+  onEnterInterior,
   onCompleteJobShift,
   onSetWaypoint,
   onOpenBusinessManager,
@@ -61,6 +77,7 @@ export function ShopDirectoryModal({
   const [categoryFilter, setCategoryFilter] = useState<ShopCategoryId | 'all'>('all');
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'shop' | 'work'>('shop');
+  const [payWithCard, setPayWithCard] = useState(false);
 
   // Interactive Mini-Game Shift Challenge state
   const [shiftActive, setShiftActive] = useState(false);
@@ -82,6 +99,9 @@ export function ShopDirectoryModal({
   const ownedState = ownedBusinesses[biz.id];
   const stockMap = ownedState?.stock ?? shopStocks[biz.id] ?? {};
   const district = CITY_DISTRICTS.find((d) => d.id === biz.districtId);
+  const canUseCard = Boolean(bankAccount?.hasAccount && !bankAccount.cardFrozen && onBuyItemWithCard);
+  const usingCard = payWithCard && canUseCard;
+  const isHiredHere = hiredBusinessIds.includes(biz.id);
 
   // Build real mini-gameplay task tailored to the business's jobRole
   const challenge = useMemo(() => {
@@ -127,6 +147,37 @@ export function ShopDirectoryModal({
         correct: 0,
       };
     }
+    if (biz.buildingKind === 'bank') {
+      const amt = baseA * 20;
+      const dep = baseB * 10;
+      const net = amt + dep;
+      return {
+        promptAr: `عميل طلب إيداع ${amt} ج.م ثم تحويل وارد بقيمة ${dep} ج.م لحسابه. إجمالي الرصيد المضاف؟`,
+        promptEn: `Customer deposited ${amt} EGP and received a ${dep} EGP transfer. Total added?`,
+        options: [net, net + 100, Math.max(50, net - 50)].sort((a, b) => ((a + challengeSeed) % 3) - ((b + challengeSeed) % 3)),
+        correct: net,
+      };
+    }
+    if (biz.buildingKind === 'gym' || biz.buildingKind === 'sports') {
+      return {
+        promptAr: 'متدرب مبتدئ عايز يتمرن أوزان تقيلة فوراً — إيه التوجيه الصح؟',
+        promptEn: 'A beginner wants to lift heavy weights immediately. Best advice?',
+        optionsTextAr: ['إحماء 10 دقائق ثم أوزان خفيفة بتقنية صحيحة', 'أقصى وزن بدون إحماء', 'تمرين ساعتين متواصل بدون مياه'],
+        optionsTextEn: ['10-min warm-up then light weights with proper form', 'Max weight with no warm-up', '2 hours straight with no water'],
+        options: [0, 1, 2],
+        correct: 0,
+      };
+    }
+    if (biz.buildingKind === 'hospital' || biz.buildingKind === 'clinic' || biz.buildingKind === 'pharmacy') {
+      return {
+        promptAr: 'مريض عنده سخونية وكحة — إيه الخطوة الأولى الصح في الصيدلية/العيادة؟',
+        promptEn: 'Patient arrives with fever and cough. Safest first step?',
+        optionsTextAr: ['قياس الحرارة وسؤاله عن الحساسية وتوجيهه للطبيب', 'إعطاء مضاد حيوي عشوائي فوراً', 'رفض خدمته'],
+        optionsTextEn: ['Check temperature, ask about allergies, refer to doctor', 'Hand out random antibiotics', 'Refuse assistance'],
+        options: [0, 1, 2],
+        correct: 0,
+      };
+    }
     return {
       promptAr: 'عميل مستعجل طلب توصيل سريع لحي الشيخ زايد — أفضل مسار؟',
       promptEn: 'Customer wants fast delivery to Sheikh Zayed — best route?',
@@ -135,7 +186,7 @@ export function ShopDirectoryModal({
       options: [0, 1, 2],
       correct: 0,
     };
-  }, [biz.jobRole, challengeSeed]);
+  }, [biz.jobRole, biz.buildingKind, challengeSeed]);
 
   const handleSubmitShift = () => {
     if (selectedAnswer === null) return;
@@ -284,6 +335,16 @@ export function ShopDirectoryModal({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {onEnterInterior && (
+                  <button
+                    type="button"
+                    onClick={() => onEnterInterior(biz)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0ea5e9] text-white text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                  >
+                    <DoorOpen className="w-3.5 h-3.5" />
+                    <span>{isRtl ? 'ادخل (3D)' : 'Enter'}</span>
+                  </button>
+                )}
                 {ownedState && (
                   <button
                     type="button"
@@ -336,6 +397,31 @@ export function ShopDirectoryModal({
               {tab === 'shop' ? (
                 <div className="flex flex-col gap-2">
                   <p className="text-xs text-[#cbd5e1] mb-1">{isRtl ? biz.descAr : biz.descEn}</p>
+                  {canUseCard && (
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-[#0d1f35] border border-white/10 text-xs">
+                      <span className="text-[#94a3b8] font-bold">{isRtl ? 'طريقة الدفع:' : 'Pay with:'}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPayWithCard(false)}
+                        className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer ${
+                          !usingCard ? 'bg-[#22c55e] text-[#052e16]' : 'bg-white/10 text-white/75'
+                        }`}
+                      >
+                        <Banknote className="w-3.5 h-3.5" />
+                        <span>{isRtl ? 'كاش' : 'Cash'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPayWithCard(true)}
+                        className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer ${
+                          usingCard ? 'bg-[#38bdf8] text-[#0a1628]' : 'bg-white/10 text-white/75'
+                        }`}
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span className="font-num">{isRtl ? 'بطاقة' : 'Card'} ({bankAccount!.balance.toLocaleString()})</span>
+                      </button>
+                    </div>
+                  )}
                   {!openNow && (
                     <div className="p-2.5 rounded-xl bg-[#7f1d1d]/50 border border-[#ef4444]/60 text-xs font-bold text-[#fecaca]">
                       {isRtl
@@ -349,7 +435,8 @@ export function ShopDirectoryModal({
                       if (!def) return null;
                       const qtyLeft = stockMap[itemId] ?? 0;
                       const unitPrice = Math.max(1, Math.round(def.priceEgp * (ownedState?.priceMultiplier ?? 1)));
-                      const canBuy = openNow && qtyLeft > 0 && (isUnlimitedMoney || money >= unitPrice);
+                      const balanceAvailable = usingCard ? (bankAccount?.balance ?? 0) : money;
+                      const canBuy = openNow && qtyLeft > 0 && (isUnlimitedMoney || balanceAvailable >= unitPrice);
                       return (
                         <div
                           key={itemId}
@@ -369,14 +456,20 @@ export function ShopDirectoryModal({
                           <button
                             type="button"
                             disabled={!canBuy}
-                            onClick={() => onBuyItem(biz, itemId, unitPrice)}
+                            onClick={() =>
+                              usingCard && onBuyItemWithCard
+                                ? onBuyItemWithCard(biz, itemId, unitPrice)
+                                : onBuyItem(biz, itemId, unitPrice)
+                            }
                             className={`px-3 py-1.5 rounded-lg text-xs font-extrabold shrink-0 ${
                               canBuy
-                                ? 'bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] cursor-pointer'
+                                ? usingCard
+                                  ? 'bg-[#38bdf8] hover:bg-[#7dd3fc] text-[#0a1628] cursor-pointer'
+                                  : 'bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] cursor-pointer'
                                 : 'bg-white/10 text-white/35 cursor-not-allowed'
                             }`}
                           >
-                            {qtyLeft <= 0 ? (isRtl ? 'نفد' : 'Out') : isRtl ? 'شراء' : 'Buy'}
+                            {qtyLeft <= 0 ? (isRtl ? 'نفد' : 'Out') : usingCard ? (isRtl ? 'بطاقة' : 'Card') : isRtl ? 'شراء' : 'Buy'}
                           </button>
                         </div>
                       );
@@ -402,6 +495,32 @@ export function ShopDirectoryModal({
                   {!biz.jobRole ? (
                     <div className="text-xs text-[#94a3b8] py-8 text-center">
                       {isRtl ? 'المكان ده مش طالب موظفين حالياً.' : 'No open shifts at this location right now.'}
+                    </div>
+                  ) : onApplyForJob && !isHiredHere ? (
+                    <div className="p-4 rounded-xl bg-[#122644] border border-[#f5a623]/45 flex flex-col gap-3">
+                      <div className="text-sm font-extrabold text-[#fef3c7]">
+                        {isRtl ? 'قدّم على وظيفة هنا الأول' : 'Apply for Employment Here'}
+                      </div>
+                      <div className="text-xs text-[#cbd5e1] leading-relaxed">
+                        {isRtl
+                          ? biz.responsibilitiesAr ?? `المسمى الوظيفي: ${biz.jobRole} — ساعات العمل: ${biz.workHoursAr ?? `${biz.openHour}:00 - ${biz.closeHour}:00`}`
+                          : biz.responsibilitiesEn ?? `Role: ${biz.jobRole} — Hours: ${biz.workHoursEn ?? `${biz.openHour}:00 - ${biz.closeHour}:00`}`}
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-num bg-[#0b1829] p-2.5 rounded-lg border border-white/10">
+                        <span className="text-[#93c5fd]">
+                          {isRtl ? `سمعة مطلوبة: ${biz.minReputation ?? 0}` : `Min Reputation: ${biz.minReputation ?? 0}`}
+                        </span>
+                        <span className="text-[#fbbf24] font-bold">
+                          {isRtl ? `سمعتك: ${reputation}` : `Yours: ${reputation}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onApplyForJob(biz)}
+                        className="min-h-[44px] rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] font-extrabold text-sm cursor-pointer"
+                      >
+                        {isRtl ? 'قدّم طلب التوظيف (مقابلة فورية)' : 'Apply & Interview Now'}
+                      </button>
                     </div>
                   ) : !shiftActive ? (
                     <div className="flex flex-col gap-2">

@@ -38,8 +38,9 @@ import {
   findRoadPath,
   PARKING_SPOTS,
 } from './data/cityMap';
+import { ATM_BY_ID, ATM_LOCATIONS, createEmptyBankAccount, openNewBankAccount } from './data/banking';
 import { BUSINESS_BY_ID, createInitialShopStocks, isBusinessOpen } from './data/businesses';
-import { NPC_BY_ID } from './data/npcs';
+import { ALL_NPC_BY_ID } from './data/npcs';
 import { generateNpcOfferForListing, PROPERTY_BY_ID } from './data/properties';
 import { t } from './data/i18n';
 import { createInitialJobs, createInitialRadioRepairState, generateProceduralJob, isRadioReassembled } from './data/repairs';
@@ -48,6 +49,7 @@ import { ClothingItemDef } from './data/shops';
 import { calculateResaleValue, createOwnedVehicle, VEHICLE_BY_ID } from './data/vehicles';
 import { MefakAudioEngine } from './game/audio';
 import { MefakEngine } from './game/EngineController';
+import { HandheldToolTelemetry } from './game/handTools3D';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
 import { CoffeeShopModal } from './components/CoffeeShopModal';
@@ -70,6 +72,9 @@ import { NpcInteractModal } from './components/NpcInteractModal';
 import { ShopDirectoryModal } from './components/ShopDirectoryModal';
 import { RealEstateAppsModal } from './components/RealEstateAppsModal';
 import { BusinessManagerModal, WalletHistoryModal } from './components/BusinessManagerModal';
+import { BankAppModal } from './components/BankAppModal';
+import { AtmModal } from './components/AtmModal';
+import { CityServicesDirectoryModal, JobFinderModal } from './components/CityServicesModals';
 
 const SAVE_KEY = 'mefak_save_v1';
 
@@ -250,6 +255,9 @@ function createFreshState(mode: GameMode, settingsOverride?: GameSettings): Game
     ownedBusinesses: {},
     shopStocks: createInitialShopStocks(),
     jobStats: { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 },
+    bankAccount: createEmptyBankAccount(),
+    hiredBusinessIds: [],
+    activeInteriorBusinessId: null,
   };
 }
 
@@ -297,6 +305,9 @@ function loadSavedState(): GameState | null {
       ownedBusinesses: parsed.ownedBusinesses ?? {},
       shopStocks: parsed.shopStocks ?? createInitialShopStocks(),
       jobStats: parsed.jobStats ?? defaults.jobStats,
+      bankAccount: parsed.bankAccount ?? createEmptyBankAccount(),
+      hiredBusinessIds: parsed.hiredBusinessIds ?? [],
+      activeInteriorBusinessId: null,
     };
   } catch {
     return null;
@@ -316,6 +327,7 @@ export default function App() {
   const [multimeterReading, setMultimeterReading] = useState<string>('---');
   const [multimeterMode, setMultimeterMode] = useState<MultimeterMode>('dcv');
   const [multimeterTelemetry, setMultimeterTelemetry] = useState<MultimeterTelemetry | null>(null);
+  const [handToolTel, setHandToolTel] = useState<HandheldToolTelemetry | null>(null);
   const [benchFeedback, setBenchFeedback] = useState<string>('');
   const [driveSpeedKmh, setDriveSpeedKmh] = useState<number>(0);
   const [driveTelemetry, setDriveTelemetry] = useState<DriveTelemetry | null>(null);
@@ -328,6 +340,8 @@ export default function App() {
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [activeShopId, setActiveShopId] = useState<string | null>(null);
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
+  const [activeAtmId, setActiveAtmId] = useState<string | null>(null);
+  const [bankInitialTab, setBankInitialTab] = useState<'overview' | 'transfer' | 'atm_locator'>('overview');
   const [optionalToolTip, setOptionalToolTip] = useState<{
     tool: RepairTool;
     titleAr: string;
@@ -347,6 +361,7 @@ export default function App() {
   gameRef.current = game;
   const activeToolRef = useRef(activeTool);
   activeToolRef.current = activeTool;
+  const manualBypassRef = useRef(false);
 
   const lang = game.settings.language;
   const isRtl = lang === 'ar-eg';
@@ -446,12 +461,19 @@ export default function App() {
         setGame((prev) => ({ ...prev, radioRepair: { ...prev.radioRepair, ...patch } }));
       };
 
-      // Screws 0..3
+      // Screws 0..3 (must be operated manually with the physical 3D screwdriver)
       if (partId.startsWith('screw_')) {
         setHasInspectedRadioBack(true);
         const idx = Number(partId.split('_')[1]);
         if (tool !== 'screwdriver' && tool !== 'flathead') {
-          return say('اختار المفك الأول عشان تفك أو تربط المسامير!', 'Select the screwdriver first!', 'error');
+          return say('امسك المفك من الترابيزة الأول عشان تفك أو تربط المسامير!', 'Grab the physical screwdriver first!', 'error');
+        }
+        if (!manualBypassRef.current) {
+          return say(
+            'حرّك سن المفك على المسمار واستخدم أزرار "فك" أو "ربط" بإيدك!',
+            'Move the screwdriver tip onto the screw and hold Loosen/Tighten!',
+            'click'
+          );
         }
         if (r.backCoverRemoved && !r.screwsRemoved[idx]) {
           return say('رجّع الغطاء الخلفي الأول.', 'Put the back cover back first.', 'error');
@@ -503,7 +525,14 @@ export default function App() {
           return say('شيل الغطاء الخلفي الأول.', 'Remove the back cover first.', 'error');
         }
         if (tool !== 'pliers' && tool !== 'tweezers' && tool !== 'soldering') {
-          return say('اختار الزرادية أو الملقط عشان تفصل السلك بأمان.', 'Select Pliers or Tweezers to safely handle wires.', 'error');
+          return say('امسك الزرادية أو الملقط عشان تفصل السلك بأمان.', 'Grab Pliers or Tweezers to safely handle wires.', 'error');
+        }
+        if (!manualBypassRef.current) {
+          return say(
+            'قرّب سن الزرادية أو الملقط من السلك واقفل الفك واسحبه!',
+            'Align the pliers/tweezers tip on the wire, grip, and pull!',
+            'click'
+          );
         }
         if (!consumeToolDurability('tool_pliers', 3)) return;
         const key = partId === 'wire_red' ? 'red' : partId === 'wire_black' ? 'black' : 'yellow';
@@ -591,6 +620,17 @@ export default function App() {
         if (tool === 'soldering' || tool === 'part') {
           if (r.capacitorReplaced) {
             return say('المكثف ده اتغيّر خلاص وبقى جديد!', 'This capacitor is already replaced!', 'click');
+          }
+          if (!manualBypassRef.current) {
+            return say(
+              tool === 'soldering'
+                ? 'اسحب سن الكاوية السخنة وثبّتها على أرجل المكثف لحد ما اللحام يكتمل!'
+                : 'امسك المكثف الجديد من علبة المسامير وحطّه فوق مكان المكثف البايظ!',
+              tool === 'soldering'
+                ? 'Hold the heated soldering iron tip on the capacitor leads until soldered!'
+                : 'Grab the spare capacitor from the tray and place it over the slot!',
+              'click'
+            );
           }
           const capItem = curr.inventory.find((i) => i.id === 'part_capacitor');
           if (!isMoneyUnlimited(curr) && (!capItem || capItem.quantity <= 0)) {
@@ -821,7 +861,7 @@ export default function App() {
           showToast(t(gameRef.current.settings.language, 'washMsg'));
           break;
         case 'npc_talk':
-          if (prompt.npcId && NPC_BY_ID[prompt.npcId]) {
+          if (prompt.npcId && ALL_NPC_BY_ID[prompt.npcId]) {
             audioRef.current?.playSfx('click');
             setActiveNpcId(prompt.npcId);
             setActiveModal('npc_dialog');
@@ -829,10 +869,79 @@ export default function App() {
           break;
         case 'city_shop':
           if (prompt.businessId && BUSINESS_BY_ID[prompt.businessId]) {
+            const biz = BUSINESS_BY_ID[prompt.businessId];
             audioRef.current?.playSfx('click');
-            setActiveShopId(prompt.businessId);
-            setActiveModal('shop_directory');
+            const alreadyInside = engineRef.current?.isInsideInterior() && gameRef.current.activeInteriorBusinessId === biz.id;
+            if (!alreadyInside) {
+              const staffNpc = Object.values(ALL_NPC_BY_ID).find((n) => n.linkedBusinessId === biz.id);
+              engineRef.current?.enterBuildingInterior(biz, staffNpc?.id);
+              setGame((p) => ({ ...p, activeInteriorBusinessId: biz.id }));
+              showToast(ar ? `دخلت ${biz.nameAr}!` : `Entered ${biz.nameEn}!`, true);
+            } else {
+              setActiveShopId(biz.id);
+              setActiveModal('shop_directory');
+            }
           }
+          break;
+        case 'exit_interior':
+          engineRef.current?.exitBuildingInterior();
+          setGame((p) => ({ ...p, activeInteriorBusinessId: null }));
+          showToast(ar ? 'خرجت إلى الشارع.' : 'Exited to the street.');
+          break;
+        case 'atm_use':
+          audioRef.current?.playSfx('click');
+          setActiveAtmId(prompt.atmId ?? ATM_LOCATIONS[0].id);
+          setActiveModal('atm_modal');
+          break;
+        case 'bank_counter':
+          audioRef.current?.playSfx('click');
+          setBankInitialTab('overview');
+          setActiveModal('bank_app');
+          break;
+        case 'police_desk': {
+          const stationNpc = Object.values(ALL_NPC_BY_ID).find(
+            (n) => prompt.businessId && n.linkedBusinessId === prompt.businessId
+          );
+          if (stationNpc) {
+            audioRef.current?.playSfx('click');
+            setActiveNpcId(stationNpc.id);
+            setActiveModal('npc_dialog');
+          } else {
+            showToast(ar ? 'أهلاً بك في قسم الشرطة — المدينة آمنة!' : 'Welcome to the Police Station — city is safe!');
+          }
+          break;
+        }
+        case 'hospital_care': {
+          const fee = 50;
+          const curr = gameRef.current;
+          if (!isMoneyUnlimited(curr) && curr.money < fee) {
+            audioRef.current?.playSfx('error');
+            showToast(ar ? `الكشف الطبي محتاج ${fee} ج.م.` : `Medical checkup costs ${fee} EGP.`);
+            break;
+          }
+          audioRef.current?.playSfx('success');
+          setGame((p) => ({
+            ...p,
+            money: isMoneyUnlimited(p) ? p.money : p.money - fee,
+            needs: { ...p.needs, health: Math.min(100, p.needs.health + 45), energy: Math.min(100, p.needs.energy + 20) },
+            transactions: appendTx(p, 'shop_buy', -fee, 'كشف ورعاية طبية', 'Hospital Medical Checkup'),
+          }));
+          showToast(ar ? 'تم الفحص الطبي وصحتك اتحسنت (+45%)!' : 'Medical care complete! Health +45%.', true);
+          break;
+        }
+        case 'gym_workout':
+          audioRef.current?.playSfx('success');
+          setGame((p) => ({
+            ...p,
+            needs: {
+              ...p.needs,
+              health: Math.min(100, p.needs.health + 12),
+              energy: Math.max(10, p.needs.energy - 10),
+              thirst: Math.max(5, p.needs.thirst - 8),
+              tiredness: Math.min(100, p.needs.tiredness + 8),
+            },
+          }));
+          showToast(ar ? 'تمرين جامد! لياقتك وصحتك زادت +12%.' : 'Great workout! Health +12%.', true);
           break;
         case 'property_visit':
           if (prompt.propertyId) {
@@ -900,6 +1009,22 @@ export default function App() {
               ? 'لقينا العطل بالقياس الفعلي! المكثف 1000µF عامل قفلة — غيّره بالكاوية.'
               : 'Fault confirmed by live probe contact! The 1000µF capacitor is shorted — replace it.'
           );
+        },
+        onHandToolTelemetry: (tel) => setHandToolTel(tel),
+        onWorkbenchToolGrabbed: (tool) => {
+          audioRef.current?.playSfx('click');
+          setActiveTool(tool);
+        },
+        onManualToolActionComplete: (partId, tool) => {
+          const prevTool = activeToolRef.current;
+          manualBypassRef.current = true;
+          activeToolRef.current = tool;
+          try {
+            handleRepairPartClick(partId);
+          } finally {
+            manualBypassRef.current = false;
+            activeToolRef.current = prevTool;
+          }
         },
         onDriveSpeedChange: (spd) => setDriveSpeedKmh(spd),
         onDriveTelemetry: (tel) => setDriveTelemetry(tel),
@@ -1052,6 +1177,14 @@ export default function App() {
     activeTool,
     multimeterMode,
   ]);
+
+  // Keep the physical spare 1000uF capacitor in the magnetic parts tray synced with inventory & repair state
+  useEffect(() => {
+    const hasCap =
+      isMoneyUnlimited(game) ||
+      (game.inventory.find((x) => x.id === 'part_capacitor')?.quantity ?? 0) > 0;
+    engineRef.current?.setSpareCapAvailable(hasCap && !game.radioRepair.capacitorReplaced);
+  }, [game.mode, game.inventory, game.radioRepair.capacitorReplaced]);
 
   // Global keyboard shortcuts (C = switch camera, Esc = pause/close)
   useEffect(() => {
@@ -1951,6 +2084,7 @@ export default function App() {
     setOptionalToolTip(null);
     setMultimeterReading('---');
     setMultimeterTelemetry(null);
+    engineRef.current?.putBackWorkbenchTool();
     engineRef.current?.resetMultimeterProbes();
     engineRef.current?.resetWorkbenchCamera();
     setActiveModal('none');
@@ -2131,6 +2265,272 @@ export default function App() {
       showToast(lang === 'ar-eg' ? `عاش يا بطل! قبضت ${payEgp} ج.م من ${biz.nameAr}` : `Shift complete! Earned ${payEgp} EGP!`);
     },
     [lang, saveToDisk, showToast]
+  );
+
+  // --- Fictional In-Game Banking, Card & ATM Handlers (strictly synced with cash wallet) ---
+  const handleOpenBankAccount = useCallback(
+    (branchId: string, holderName: string, pin: string) => {
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          bankAccount: openNewBankAccount(branchId, holderName, pin),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? 'تم فتح حسابك البنكي وإصدار بطاقة الصراف بنجاح!' : 'Bank account & debit card issued!', true);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleBankDeposit = useCallback(
+    (amount: number) => {
+      const amt = Math.round(amount);
+      if (amt <= 0) return;
+      const curr = gameRef.current;
+      if (!curr.bankAccount?.hasAccount) return;
+      if (!isMoneyUnlimited(curr) && curr.money < amt) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'الكاش غير كافٍ للإيداع!' : 'Insufficient cash for deposit!');
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const ba = prev.bankAccount ?? createEmptyBankAccount();
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money - amt,
+          bankAccount: {
+            ...ba,
+            balance: ba.balance + amt,
+            transactions: [
+              { id: `btx_${Date.now()}`, kind: 'deposit' as const, amount: amt, labelAr: 'إيداع نقدي', labelEn: 'Cash Deposit', timestamp: ts },
+              ...ba.transactions,
+            ].slice(0, 60),
+          },
+          transactions: appendTx(prev, 'bank_deposit', -amt, 'إيداع في البنك', 'Bank Deposit'),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم إيداع ${amt.toLocaleString()} ج.م في حسابك البنكي.` : `Deposited ${amt.toLocaleString()} EGP to bank.`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleBankWithdraw = useCallback(
+    (amount: number) => {
+      const amt = Math.round(amount);
+      if (amt <= 0) return;
+      const curr = gameRef.current;
+      const ba = curr.bankAccount;
+      if (!ba?.hasAccount || ba.cardFrozen) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'البطاقة غير نشطة أو مجمدة!' : 'Card inactive or frozen!');
+      }
+      if (ba.balance < amt) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'رصيد البنك غير كافٍ!' : 'Insufficient bank balance!');
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const curBa = prev.bankAccount ?? createEmptyBankAccount();
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nextState: GameState = {
+          ...prev,
+          money: isMoneyUnlimited(prev) ? prev.money : prev.money + amt,
+          bankAccount: {
+            ...curBa,
+            balance: curBa.balance - amt,
+            transactions: [
+              { id: `btx_${Date.now()}`, kind: 'withdraw' as const, amount: -amt, labelAr: 'سحب نقدي (ATM/فرع)', labelEn: 'Cash Withdrawal', timestamp: ts },
+              ...curBa.transactions,
+            ].slice(0, 60),
+          },
+          transactions: appendTx(prev, 'bank_withdraw', amt, 'سحب من البنك', 'Bank Withdrawal'),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم سحب ${amt.toLocaleString()} ج.م نقداً.` : `Withdrew ${amt.toLocaleString()} EGP cash.`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleBankTransfer = useCallback(
+    (amount: number, recipientNameAr: string, recipientNameEn: string, account: string) => {
+      const amt = Math.round(amount);
+      if (amt <= 0) return;
+      const curr = gameRef.current;
+      const ba = curr.bankAccount;
+      if (!ba?.hasAccount || ba.balance < amt) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'رصيد البنك غير كافٍ للتحويل!' : 'Insufficient bank balance!');
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const curBa = prev.bankAccount ?? createEmptyBankAccount();
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nextState: GameState = {
+          ...prev,
+          bankAccount: {
+            ...curBa,
+            balance: curBa.balance - amt,
+            transactions: [
+              {
+                id: `btx_${Date.now()}`,
+                kind: 'transfer_out' as const,
+                amount: -amt,
+                labelAr: `تحويل إلى ${recipientNameAr}`,
+                labelEn: `Transfer to ${recipientNameEn}`,
+                timestamp: ts,
+                counterparty: account,
+              },
+              ...curBa.transactions,
+            ].slice(0, 60),
+          },
+          transactions: appendTx(prev, 'bank_transfer', -amt, `تحويل بنكي: ${recipientNameAr}`, `Bank Transfer: ${recipientNameEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم تحويل ${amt.toLocaleString()} ج.م إلى ${recipientNameAr}!` : `Transferred ${amt.toLocaleString()} EGP!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleToggleCardFreeze = useCallback(() => {
+    audioRef.current?.playSfx('switch');
+    setGame((prev) => {
+      const curBa = prev.bankAccount ?? createEmptyBankAccount();
+      const nextState: GameState = {
+        ...prev,
+        bankAccount: { ...curBa, cardFrozen: !curBa.cardFrozen },
+      };
+      saveToDisk(nextState, true);
+      return nextState;
+    });
+  }, [saveToDisk]);
+
+  const handleChangeCardPin = useCallback(
+    (newPin: string) => {
+      if (newPin.length !== 4) return;
+      audioRef.current?.playSfx('click');
+      setGame((prev) => {
+        const curBa = prev.bankAccount ?? createEmptyBankAccount();
+        const nextState: GameState = {
+          ...prev,
+          bankAccount: { ...curBa, pin: newPin },
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+    },
+    [saveToDisk]
+  );
+
+  const handleShopBuyItemWithCard = useCallback(
+    (biz: BusinessCatalogDef, itemId: string, priceEgp: number) => {
+      const curr = gameRef.current;
+      const itemDef = ALL_ITEMS_BY_ID[itemId];
+      if (!itemDef) return;
+      const ba = curr.bankAccount;
+      if (!ba?.hasAccount || ba.cardFrozen) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'بطاقتك غير مفعلة أو مجمدة!' : 'Card inactive or frozen!');
+      }
+      if (!isMoneyUnlimited(curr) && ba.balance < priceEgp) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'رصيد البطاقة البنكية غير كافٍ!' : 'Insufficient bank card balance!');
+      }
+      const stockMap = curr.ownedBusinesses?.[biz.id]?.stock ?? curr.shopStocks?.[biz.id] ?? {};
+      if ((stockMap[itemId] ?? 0) <= 0) {
+        audioRef.current?.playSfx('error');
+        return showToast(lang === 'ar-eg' ? 'الصنف ده خلص!' : 'Out of stock!');
+      }
+      audioRef.current?.playSfx('coin');
+      setGame((prev) => {
+        const curBa = prev.bankAccount ?? createEmptyBankAccount();
+        const ts = `D${prev.time.day} ${String(Math.floor(prev.time.hour)).padStart(2, '0')}:${String(Math.floor(prev.time.minute)).padStart(2, '0')}`;
+        const nowH = prev.time.totalHours ?? prev.time.day * 24 + prev.time.hour;
+        const existing = prev.inventory.find((i) => i.id === itemId && !i.spoiled);
+        const nextInv = existing
+          ? prev.inventory.map((i) => (i === existing ? { ...i, quantity: i.quantity + 1 } : i))
+          : [...prev.inventory, attachPerishableMeta({ id: itemId, category: itemDef.invCategory, quantity: 1 }, nowH)];
+        const prevStock = prev.shopStocks?.[biz.id] ?? {};
+        const nextState: GameState = {
+          ...prev,
+          inventory: nextInv,
+          shopStocks: {
+            ...(prev.shopStocks ?? {}),
+            [biz.id]: { ...prevStock, [itemId]: Math.max(0, (prevStock[itemId] ?? 0) - 1) },
+          },
+          bankAccount: {
+            ...curBa,
+            balance: isMoneyUnlimited(prev) ? curBa.balance : curBa.balance - priceEgp,
+            transactions: [
+              { id: `btx_${Date.now()}`, kind: 'card_purchase' as const, amount: -priceEgp, labelAr: `شراء بالبطاقة: ${itemDef.nameAr}`, labelEn: `Card: ${itemDef.nameEn}`, timestamp: ts },
+              ...curBa.transactions,
+            ].slice(0, 60),
+          },
+          transactions: appendTx(prev, 'card_payment', -priceEgp, `بطاقة (${biz.nameAr}): ${itemDef.nameAr}`, `Card (${biz.nameEn}): ${itemDef.nameEn}`),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(lang === 'ar-eg' ? `تم الدفع بالبطاقة لشراء ${itemDef.nameAr}!` : `Paid by card for ${itemDef.nameEn}!`);
+    },
+    [lang, saveToDisk, showToast]
+  );
+
+  const handleApplyForJob = useCallback(
+    (biz: BusinessCatalogDef) => {
+      const curr = gameRef.current;
+      const already = curr.hiredBusinessIds ?? [];
+      if (already.includes(biz.id)) {
+        showToast(lang === 'ar-eg' ? 'أنت متعيّن بالفعل في هذا المكان!' : 'Already hired here!');
+        return;
+      }
+      const reqRep = biz.minReputation ?? 0;
+      if (curr.reputation < reqRep) {
+        audioRef.current?.playSfx('error');
+        showToast(
+          lang === 'ar-eg'
+            ? `طلبك مرفوض مؤقتاً — الوظيفة محتاجة سمعة ${reqRep} (سمعتك ${curr.reputation}).`
+            : `Not accepted yet — requires reputation ${reqRep} (yours: ${curr.reputation}).`
+        );
+        return;
+      }
+      audioRef.current?.playSfx('success');
+      setGame((prev) => {
+        const nextState: GameState = {
+          ...prev,
+          hiredBusinessIds: Array.from(new Set([...(prev.hiredBusinessIds ?? []), biz.id])),
+        };
+        saveToDisk(nextState, true);
+        return nextState;
+      });
+      showToast(
+        lang === 'ar-eg'
+          ? `ألف مبروك! تم قبولك في وظيفة ${biz.nameAr}!`
+          : `Congratulations! You are hired at ${biz.nameEn}!`,
+        true
+      );
+      pushNotification('تم قبولك!', 'Hired!', `أصبحت موظفاً في ${biz.nameAr}.`, `You joined ${biz.nameEn}.`, 'info');
+    },
+    [lang, pushNotification, saveToDisk, showToast]
+  );
+
+  const handleEnterInterior = useCallback(
+    (biz: BusinessCatalogDef) => {
+      const staffNpc = Object.values(ALL_NPC_BY_ID).find((n) => n.linkedBusinessId === biz.id);
+      engineRef.current?.enterBuildingInterior(biz, staffNpc?.id);
+      setGame((p) => ({ ...p, activeInteriorBusinessId: biz.id }));
+      setActiveModal('none');
+      showToast(lang === 'ar-eg' ? `دخلت ${biz.nameAr} — استمتع بالاستكشاف!` : `Entered ${biz.nameEn}!`, true);
+    },
+    [lang, showToast]
   );
 
   const handleBuyProperty = useCallback(
@@ -2546,6 +2946,7 @@ export default function App() {
           onSelectTool={(tool) => {
             audioRef.current?.playSfx('click');
             setActiveTool(tool);
+            engineRef.current?.syncDockToolSelection(tool);
             if (tool === 'multimeter') {
               setBenchFeedback(
                 lang === 'ar-eg'
@@ -2606,8 +3007,25 @@ export default function App() {
             setTutorialReturnModal('workbench');
             setActiveModal('tutorials');
           }}
+          handToolTel={handToolTel}
+          onTwistStart={(dir) => engineRef.current?.setToolTwistDirection(dir)}
+          onTwistStop={() => engineRef.current?.setToolTwistDirection(0)}
+          onToggleSqueeze={() => {
+            audioRef.current?.playSfx('click');
+            engineRef.current?.toggleToolSqueeze();
+          }}
+          onManualAction={() => engineRef.current?.triggerManualToolAction()}
+          onPutBackTool={() => {
+            audioRef.current?.playSfx('click');
+            engineRef.current?.putBackWorkbenchTool();
+          }}
+          onPickUpTray={() => {
+            audioRef.current?.playSfx('click');
+            engineRef.current?.pickUpWorkbenchTool('parts_tray');
+          }}
           onExit={() => {
             setOptionalToolTip(null);
+            engineRef.current?.putBackWorkbenchTool();
             setActiveModal('none');
           }}
         />
@@ -2812,6 +3230,16 @@ export default function App() {
           }}
           onOpenBusinessManager={() => setActiveModal('business_manager')}
           onOpenWalletHistory={() => setActiveModal('wallet_history')}
+          onOpenBankApp={() => {
+            setBankInitialTab('overview');
+            setActiveModal('bank_app');
+          }}
+          onOpenAtmLocator={() => {
+            setBankInitialTab('atm_locator');
+            setActiveModal('bank_app');
+          }}
+          onOpenJobFinder={() => setActiveModal('job_finder')}
+          onOpenServicesDirectory={() => setActiveModal('services_directory')}
           onOpenTutorials={() => {
             setTutorialToolId(undefined);
             setTutorialReturnModal('phone');
@@ -2822,15 +3250,24 @@ export default function App() {
         />
       )}
 
-      {activeModal === 'npc_dialog' && activeNpcId && NPC_BY_ID[activeNpcId] && (
+      {activeModal === 'npc_dialog' && activeNpcId && ALL_NPC_BY_ID[activeNpcId] && (
         <NpcInteractModal
           lang={lang}
-          npc={NPC_BY_ID[activeNpcId]}
+          npc={ALL_NPC_BY_ID[activeNpcId]}
           money={game.money}
           isUnlimitedMoney={isMoneyUnlimited(game)}
           day={game.time.day}
           relation={game.npcRelations?.[activeNpcId] ?? { affinity: 10, chats: 0, tasksDone: 0, lastTalkDay: game.time.day }}
           activeTask={game.activeNpcTask ?? null}
+          hiredBusinessIds={game.hiredBusinessIds ?? []}
+          onApplyForJob={(bizId) => {
+            const b = BUSINESS_BY_ID[bizId];
+            if (b) handleApplyForJob(b);
+          }}
+          onOpenBankApp={() => {
+            setBankInitialTab('overview');
+            setActiveModal('bank_app');
+          }}
           onChatBoost={handleNpcChatBoost}
           onSetWaypoint={(wp) => {
             setGame((p) => ({ ...p, waypoint: wp }));
@@ -2857,7 +3294,13 @@ export default function App() {
           shopStocks={game.shopStocks ?? {}}
           ownedBusinesses={game.ownedBusinesses ?? {}}
           jobStats={game.jobStats ?? { currentBusinessId: null, shiftsCompleted: 0, hoursWorked: 0, totalEarned: 0, lastShiftPay: 0 }}
+          reputation={game.reputation}
+          hiredBusinessIds={game.hiredBusinessIds ?? []}
+          bankAccount={game.bankAccount ?? createEmptyBankAccount()}
           onBuyItem={handleShopBuyItem}
+          onBuyItemWithCard={handleShopBuyItemWithCard}
+          onApplyForJob={handleApplyForJob}
+          onEnterInterior={handleEnterInterior}
           onCompleteJobShift={handleCompleteJobShift}
           onSetWaypoint={(wp) => {
             setGame((p) => ({ ...p, waypoint: wp }));
@@ -2867,6 +3310,86 @@ export default function App() {
           onOpenBusinessManager={(bizId) => {
             setSelectedBusinessId(bizId);
             setActiveModal('business_manager');
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'bank_app' && (
+        <BankAppModal
+          lang={lang}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          bankAccount={game.bankAccount ?? createEmptyBankAccount()}
+          initialTab={bankInitialTab}
+          onOpenAccount={handleOpenBankAccount}
+          onDeposit={handleBankDeposit}
+          onWithdraw={handleBankWithdraw}
+          onTransfer={handleBankTransfer}
+          onToggleFreeze={handleToggleCardFreeze}
+          onChangePin={handleChangeCardPin}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            setActiveModal('none');
+            showToast(lang === 'ar-eg' ? `تم تحديد ماكينة الصراف: ${wp.labelAr}` : `ATM pinned: ${wp.labelEn}`);
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'atm_modal' && (
+        <AtmModal
+          lang={lang}
+          atm={ATM_BY_ID[activeAtmId ?? ATM_LOCATIONS[0].id] ?? ATM_LOCATIONS[0]}
+          money={game.money}
+          isUnlimitedMoney={isMoneyUnlimited(game)}
+          bankAccount={game.bankAccount ?? createEmptyBankAccount()}
+          onDeposit={handleBankDeposit}
+          onWithdraw={handleBankWithdraw}
+          onOpenBankApp={() => {
+            setBankInitialTab('overview');
+            setActiveModal('bank_app');
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'job_finder' && (
+        <JobFinderModal
+          lang={lang}
+          reputation={game.reputation}
+          hiredBusinessIds={game.hiredBusinessIds ?? []}
+          onApplyForJob={handleApplyForJob}
+          onStartJobAtBusiness={(biz) => {
+            setActiveShopId(biz.id);
+            setActiveModal('shop_directory');
+          }}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            setActiveModal('none');
+            showToast(lang === 'ar-eg' ? `تم تحديد مقر العمل: ${wp.labelAr}` : `Workplace pinned: ${wp.labelEn}`);
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'services_directory' && (
+        <CityServicesDirectoryModal
+          lang={lang}
+          hour={game.time.hour}
+          onSetWaypoint={(wp) => {
+            setGame((p) => ({ ...p, waypoint: wp }));
+            setActiveModal('none');
+            showToast(lang === 'ar-eg' ? `تم تحديد المكان: ${wp.labelAr}` : `Pinned: ${wp.labelEn}`);
+          }}
+          onEnterInterior={handleEnterInterior}
+          onOpenBankApp={() => {
+            setBankInitialTab('overview');
+            setActiveModal('bank_app');
+          }}
+          onOpenAtm={(atmId) => {
+            setActiveAtmId(atmId);
+            setActiveModal('atm_modal');
           }}
           onClose={() => setActiveModal('none')}
         />

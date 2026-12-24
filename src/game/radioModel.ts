@@ -8,6 +8,8 @@ export interface VintageRadioRig {
   applyState: (state: RadioRepairState, dt: number) => void;
   setHighlight: (partId: RepairPartId | null) => void;
   setTutorialHighlights: (partIds: RepairPartId[], elapsed: number) => void;
+  setManualScrewProgress: (screwIndex: number, progress01: number | null) => void;
+  getPartLocalPos: (partId: RepairPartId, out: THREE.Vector3) => THREE.Vector3;
 }
 
 export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig {
@@ -492,16 +494,48 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     });
   };
 
+  const manualScrewOverride: (number | null)[] = [null, null, null, null];
+
+  const setManualScrewProgress = (screwIndex: number, progress01: number | null) => {
+    if (screwIndex < 0 || screwIndex > 3) return;
+    manualScrewOverride[screwIndex] = progress01 === null ? null : THREE.MathUtils.clamp(progress01, 0, 1);
+  };
+
+  const getPartLocalPos = (partId: RepairPartId, out: THREE.Vector3): THREE.Vector3 => {
+    const grp = partGroups.get(partId);
+    if (!grp) return out.set(0, 0, 0);
+    // For nested capacitor inside pcbGroup, compute position relative to radio root
+    if (partId === 'capacitor') {
+      const pcb = partGroups.get('pcb');
+      out.copy(grp.position);
+      if (pcb) out.add(pcb.position);
+      return out;
+    }
+    return out.copy(grp.position);
+  };
+
   const applyState = (state: RadioRepairState, dt: number) => {
     const k = 9;
     state.screwsRemoved.forEach((removed, idx) => {
       const id = `screw_${idx}` as RepairPartId;
       const g = partGroups.get(id)!;
       const base = basePositions.get(id)!;
-      g.position.x = THREE.MathUtils.damp(g.position.x, base.x, k, dt);
-      g.position.y = THREE.MathUtils.damp(g.position.y, base.y + (removed ? -0.32 : 0), k, dt);
-      g.position.z = THREE.MathUtils.damp(g.position.z, base.z + (removed ? -0.42 : 0), k, dt);
-      g.rotation.z = THREE.MathUtils.damp(g.rotation.z, removed ? Math.PI * 3 : 0, k, dt);
+      const ov = manualScrewOverride[idx];
+      if (ov !== null) {
+        // Active manual screwdriver turn: screw spins & physically backs out / threads in!
+        g.visible = true;
+        g.position.x = THREE.MathUtils.damp(g.position.x, base.x, 18, dt);
+        g.position.y = THREE.MathUtils.damp(g.position.y, base.y, 18, dt);
+        g.position.z = THREE.MathUtils.damp(g.position.z, base.z - ov * 0.28, 18, dt);
+        g.rotation.z = THREE.MathUtils.damp(g.rotation.z, ov * Math.PI * 6, 18, dt);
+      } else {
+        // Once fully removed, hide from radio frame because it sits physically in the Parts Tray!
+        g.visible = !removed;
+        g.position.x = THREE.MathUtils.damp(g.position.x, base.x, k, dt);
+        g.position.y = THREE.MathUtils.damp(g.position.y, base.y, k, dt);
+        g.position.z = THREE.MathUtils.damp(g.position.z, base.z + (removed ? -0.35 : 0), k, dt);
+        g.rotation.z = THREE.MathUtils.damp(g.rotation.z, removed ? Math.PI * 6 : 0, k, dt);
+      }
     });
 
     const animatePart = (id: RepairPartId, active: boolean, dx: number, dy: number, dz: number) => {
@@ -528,5 +562,13 @@ export function buildVintageRadio(textures: ProceduralTextures): VintageRadioRig
     ledMat.color.setHex(state.radioPoweredOn ? 0x4ade80 : 0x334155);
   };
 
-  return { root, interactables, applyState, setHighlight, setTutorialHighlights };
+  return {
+    root,
+    interactables,
+    applyState,
+    setHighlight,
+    setTutorialHighlights,
+    setManualScrewProgress,
+    getPartLocalPos,
+  };
 }

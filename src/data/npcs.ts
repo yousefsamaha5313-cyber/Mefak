@@ -1,4 +1,6 @@
 import { NpcProfile } from '../types';
+import { BUSINESS_CATALOG } from './businesses';
+import { CITY_DISTRICTS } from './cityMap';
 
 export const NPC_PROFILES: NpcProfile[] = [
   {
@@ -417,3 +419,180 @@ export function getNpcTaskOffer(npc: NpcProfile, seed: number): {
   const pick = pool[Math.abs(seed) % pool.length];
   return { id: `task_${npc.id}_${seed}`, ...pick };
 }
+
+// =====================================================================
+// UNIVERSAL DYNAMIC NPC POPULATION GENERATOR
+// Automatically creates unique staff NPCs for EVERY business & building
+// (banks, police stations, hospitals, gyms, gas stations, shops) plus
+// roaming Egyptian citizens across all 10 districts!
+// =====================================================================
+// (imports hoisted to top)
+
+const EGYPT_FIRST_NAMES: { ar: string; en: string }[] = [
+  { ar: 'أحمد', en: 'Ahmed' }, { ar: 'محمد', en: 'Mohamed' }, { ar: 'محمود', en: 'Mahmoud' },
+  { ar: 'مصطفى', en: 'Mostafa' }, { ar: 'عمر', en: 'Omar' }, { ar: 'يوسف', en: 'Youssef' },
+  { ar: 'طارق', en: 'Tarek' }, { ar: 'شريف', en: 'Sherif' }, { ar: 'خالد', en: 'Khaled' },
+  { ar: 'إسلام', en: 'Islam' }, { ar: 'هشام', en: 'Hisham' }, { ar: 'وائل', en: 'Wael' },
+  { ar: 'ياسر', en: 'Yasser' }, { ar: 'أيمن', en: 'Ayman' }, { ar: 'سامح', en: 'Sameh' },
+  { ar: 'فاطمة', en: 'Fatma' }, { ar: 'مريم', en: 'Mariam' }, { ar: 'نور', en: 'Nour' },
+  { ar: 'دينا', en: 'Dina' }, { ar: 'منى', en: 'Mona' }, { ar: 'رانيا', en: 'Rania' },
+  { ar: 'ياسمين', en: 'Yasmin' }, { ar: 'هدى', en: 'Hoda' }, { ar: 'سارة', en: 'Sara' },
+];
+const EGYPT_LAST_NAMES: { ar: string; en: string }[] = [
+  { ar: 'السيد', en: 'El-Sayed' }, { ar: 'حسن', en: 'Hassan' }, { ar: 'إبراهيم', en: 'Ibrahim' },
+  { ar: 'علي', en: 'Ali' }, { ar: 'عبد الله', en: 'Abdullah' }, { ar: 'فتحي', en: 'Fathy' },
+  { ar: 'الشافعي', en: 'El-Shafei' }, { ar: 'النجار', en: 'El-Naggar' }, { ar: 'صلاح', en: 'Salah' },
+  { ar: 'سعيد', en: 'Said' }, { ar: 'رمضان', en: 'Ramadan' }, { ar: 'فؤاد', en: 'Fouad' },
+];
+
+const ALL_GENERATED_NPCS: NpcProfile[] = [...NPC_PROFILES];
+const coveredBizIds = new Set(NPC_PROFILES.map((n) => n.linkedBusinessId).filter(Boolean));
+
+let genIdx = 0;
+for (const biz of BUSINESS_CATALOG) {
+  if (coveredBizIds.has(biz.id)) continue;
+  const fn = EGYPT_FIRST_NAMES[genIdx % EGYPT_FIRST_NAMES.length];
+  const ln = EGYPT_LAST_NAMES[(genIdx * 7) % EGYPT_LAST_NAMES.length];
+  genIdx++;
+
+  const kind = biz.buildingKind ?? 'shop';
+  const isBank = kind === 'bank';
+  const isPolice = kind === 'police' || kind === 'fire';
+  const isMed = kind === 'hospital' || kind === 'clinic' || kind === 'lab' || kind === 'ambulance' || kind === 'pharmacy';
+  const isGym = kind === 'gym' || kind === 'sports';
+
+  const occ: NpcProfile['occupation'] = isBank
+    ? 'banker'
+    : isPolice
+    ? 'employee'
+    : isMed
+    ? 'doctor'
+    : isGym
+    ? 'employee'
+    : kind === 'cafe'
+    ? 'barista'
+    : kind === 'restaurant' || kind === 'bakery'
+    ? 'chef'
+    : kind === 'workshop'
+    ? 'mechanic'
+    : 'shopkeeper';
+
+  const colorHex = isBank
+    ? 0x0369a1
+    : isPolice
+    ? 0x1e3a8a
+    : isMed
+    ? 0x0d9488
+    : isGym
+    ? 0x15803d
+    : kind === 'gas_station'
+    ? 0xd97706
+    : [0x334155, 0x7c2d12, 0x4f46e5, 0x0f766e, 0x6d28d9][genIdx % 5];
+
+  const roleTitleAr = isBank
+    ? 'موظف البنك'
+    : kind === 'police'
+    ? 'ضابط الشرطة'
+    : kind === 'fire'
+    ? 'ضابط المطافئ'
+    : isMed
+    ? 'أخصائي طبي'
+    : isGym
+    ? 'مدرب الجيم'
+    : 'مسؤول';
+  const roleTitleEn = isBank
+    ? 'Bank Teller'
+    : kind === 'police'
+    ? 'Police Officer'
+    : kind === 'fire'
+    ? 'Fire Officer'
+    : isMed
+    ? 'Medical Staff'
+    : isGym
+    ? 'Gym Trainer'
+    : 'Staff';
+
+  const greetingsAr = isBank
+    ? [`أهلاً بك في ${biz.nameAr}! تحب تفتح حساب جديد ولا تعمل إيداع وسحب؟`, `يمكنك استلام بطاقة الصراف الآلي (ATM) واستخدامها في أي ماكينة بالمدينة.`]
+    : kind === 'police'
+    ? [`أهلاً يا مواطن، ${biz.nameAr} في خدمتك على مدار 24 ساعة.`, `لو عندك بلاغ أو عايز تستفسر عن الأمان في الحي تفضل.`]
+    : isMed
+    ? [`سلامتك! في ${biz.nameAr} نقدم أفضل رعاية صحية وإسعافات أولية.`, `حافظ على صحتك وطاقتك دايماً وانت شغال في المدينة.`]
+    : isGym
+    ? [`جاهز للتمرين النهاردة؟ ${biz.nameAr} مجهز بكل أجهزة اللياقة!`, `ممكن تتمرن هنا أو تقدم على وظيفة استقبال/تدريب.`]
+    : [`أهلاً بيك في ${biz.nameAr}! تحب تشتري حاجة ولا تسأل عن شغل متاح؟`, `كل الخدمات متوفرة هنا — لو عايز تقدم على وظيفة قولي فوراً.`];
+
+  const greetingsEn = isBank
+    ? [`Welcome to ${biz.nameEn}! Open an account, deposit, withdraw, or get your debit card.`]
+    : kind === 'police'
+    ? [`${biz.nameEn} is on duty 24/7. Need assistance or directions?`]
+    : isMed
+    ? [`Welcome to ${biz.nameEn}. Stay healthy and hydrated around the city!`]
+    : isGym
+    ? [`Ready for a workout at ${biz.nameEn}? You can also apply to work here.`]
+    : [`Welcome to ${biz.nameEn}! Ask about goods, directions, or open job positions.`];
+
+  ALL_GENERATED_NPCS.push({
+    id: `npc_biz_${biz.id}`,
+    nameAr: `${roleTitleAr} ${fn.ar} ${ln.ar}`,
+    nameEn: `${fn.en} ${ln.en} (${roleTitleEn})`,
+    occupation: occ,
+    districtId: biz.districtId,
+    homeAr: `قريب من ${biz.nameAr}`,
+    homeEn: `Near ${biz.nameEn}`,
+    pos: { x: biz.x + 2.8, z: biz.z + 6.4 },
+    scheduleAr: `${biz.openHour === 0 ? '24 ساعة' : `${biz.openHour}:00 - ${biz.closeHour}:00`} (${biz.nameAr})`,
+    scheduleEn: `${biz.openHour === 0 ? 'Open 24h' : `${biz.openHour}:00 - ${biz.closeHour}:00`} (${biz.nameEn})`,
+    linkedBusinessId: biz.id,
+    greetingsAr,
+    greetingsEn,
+    tipAr: biz.jobRole ? `يوجد لدينا وظيفة متاحة بأجر ${biz.shiftPayEgp ?? 100} ج.م للوردية!` : `تقدر تسألني عن أي مكان أو خدمة قريبة في الحي.`,
+    tipEn: biz.jobRole ? `We are hiring! Shift pay is ${biz.shiftPayEgp ?? 100} EGP.` : `Ask me for directions or nearby services anytime.`,
+    tradeItemIds: biz.itemIds.slice(0, 4),
+    colorHex,
+    outfit: kind === 'workshop' ? 'mechanic' : isBank || isPolice || isMed ? 'casual' : genIdx % 4 === 0 ? 'galabeya' : 'casual',
+    stationary: true,
+  });
+}
+
+// Add roaming citizens distributed across ALL 10 districts for a living city
+CITY_DISTRICTS.forEach((d, di) => {
+  const cx = (d.bounds.minX + d.bounds.maxX) * 0.5;
+  const cz = (d.bounds.minZ + d.bounds.maxZ) * 0.5;
+  for (let k = 0; k < 2; k++) {
+    const fn = EGYPT_FIRST_NAMES[(di * 3 + k * 5 + 11) % EGYPT_FIRST_NAMES.length];
+    const ln = EGYPT_LAST_NAMES[(di * 2 + k * 3 + 4) % EGYPT_LAST_NAMES.length];
+    const px = Math.round(cx + (k === 0 ? -18 : 22));
+    const pz = Math.round(cz + (k === 0 ? 16 : -14));
+    ALL_GENERATED_NPCS.push({
+      id: `npc_citizen_${d.id}_${k}`,
+      nameAr: `${fn.ar} ${ln.ar}`,
+      nameEn: `${fn.en} ${ln.en}`,
+      occupation: 'pedestrian',
+      districtId: d.id,
+      homeAr: d.nameAr,
+      homeEn: d.nameEn,
+      pos: { x: px, z: pz },
+      scheduleAr: `ساكن وموجود في ${d.nameAr}`,
+      scheduleEn: `Local resident in ${d.nameEn}`,
+      greetingsAr: [
+        `أهلاً يا ابن الإسماعيلية! إيه الأخبار في ${d.nameAr}؟`,
+        `الحي هنا فيه خدمات ومحلات كتير دلوقتي، اسألني لو تايه!`,
+      ],
+      greetingsEn: [
+        `Hello! Great seeing folks around ${d.nameEn}.`,
+        `Plenty of new banks, shops & gyms opened across the city!`,
+      ],
+      tipAr: `ممكن تفتح تطبيق "الوظائف" أو "البنك" في الموبايل في أي وقت.`,
+      tipEn: `Use your phone's Bank, ATM Locator, and Job Finder apps anytime.`,
+      colorHex: [0x2563eb, 0x7c3aed, 0x059669, 0xd97706, 0xbe123c][(di + k) % 5],
+      outfit: (di + k) % 3 === 0 ? 'galabeya' : 'casual',
+    });
+  }
+});
+
+export const ALL_CITY_NPCS: NpcProfile[] = ALL_GENERATED_NPCS;
+export const ALL_NPC_BY_ID: Record<string, NpcProfile> = Object.fromEntries(
+  ALL_CITY_NPCS.map((n) => [n.id, n])
+);
+

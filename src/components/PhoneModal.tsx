@@ -20,6 +20,10 @@ import {
   Store,
   Building2,
   Wallet,
+  Landmark,
+  CreditCard,
+  Briefcase,
+  Compass,
 } from 'lucide-react';
 import { WALLPAPERS } from '../data/catalog';
 import { getTimeOfDayLabel, getWeatherLabel, t } from '../data/i18n';
@@ -56,6 +60,10 @@ interface PhoneModalProps {
   onOpenShopDirectory?: () => void;
   onOpenBusinessManager?: () => void;
   onOpenWalletHistory?: () => void;
+  onOpenBankApp?: () => void;
+  onOpenAtmLocator?: () => void;
+  onOpenJobFinder?: () => void;
+  onOpenServicesDirectory?: () => void;
   onOpenTutorials: () => void;
   onOpenSettings: () => void;
   onClose: () => void;
@@ -85,6 +93,10 @@ export function PhoneModal({
   onOpenShopDirectory,
   onOpenBusinessManager,
   onOpenWalletHistory,
+  onOpenBankApp,
+  onOpenAtmLocator,
+  onOpenJobFinder,
+  onOpenServicesDirectory,
   onOpenTutorials,
   onOpenSettings,
   onClose,
@@ -139,18 +151,22 @@ export function PhoneModal({
               {/* End side: Crisp horizontal 4-column apps grid */}
               <div className="flex-1 grid grid-cols-4 gap-2 content-center max-h-full overflow-y-auto mefak-scroll p-1">
                 {[
+                  { label: isRtl ? 'البنك' : 'Bank', icon: Landmark, color: '#facc15', onClick: onOpenBankApp ?? onOpenWalletHistory ?? onOpenSettings },
+                  { label: isRtl ? 'ATM' : 'ATMs', icon: CreditCard, color: '#22d3ee', onClick: onOpenAtmLocator ?? onOpenBankApp ?? onOpenMapTaxi },
+                  { label: isRtl ? 'الوظائف' : 'Job Finder', icon: Briefcase, color: '#4ade80', onClick: onOpenJobFinder ?? onOpenShopDirectory ?? onOpenStore },
+                  { label: isRtl ? 'الخدمات' : 'Services', icon: Compass, color: '#38bdf8', onClick: onOpenServicesDirectory ?? onOpenMapTaxi },
                   { label: t(lang, 'appStore'), icon: ShoppingBag, color: '#f5a623', onClick: onOpenStore },
-                  { label: t(lang, 'appInventory'), icon: Backpack, color: '#38bdf8', onClick: onOpenInventory },
+                  { label: t(lang, 'appInventory'), icon: Backpack, color: '#60a5fa', onClick: onOpenInventory },
                   { label: t(lang, 'appJobs'), icon: Wrench, color: '#22c55e', onClick: () => setSubApp('jobs') },
-                  { label: isRtl ? 'عربيتي' : 'My Ride', icon: Car, color: '#22d3ee', onClick: onOpenVehicles },
-                  { label: isRtl ? 'تاكسي' : 'Taxi/Map', icon: CarTaxiFront, color: '#facc15', onClick: onOpenMapTaxi },
+                  { label: isRtl ? 'عربيتي' : 'My Ride', icon: Car, color: '#2dd4bf', onClick: onOpenVehicles },
+                  { label: isRtl ? 'تاكسي' : 'Taxi/Map', icon: CarTaxiFront, color: '#fbbf24', onClick: onOpenMapTaxi },
                   { label: isRtl ? 'اشتريني' : 'BUYANY', icon: Home, color: '#818cf8', onClick: onOpenBuyAny ?? onOpenStore },
                   { label: isRtl ? 'بيعني' : 'SELLANY', icon: Tag, color: '#f472b6', onClick: onOpenSellAny ?? onOpenStore },
-                  { label: isRtl ? 'محلات ووظائف' : 'Shops/Jobs', icon: Store, color: '#fb923c', onClick: onOpenShopDirectory ?? onOpenStore },
+                  { label: isRtl ? 'محلات' : 'Shops', icon: Store, color: '#fb923c', onClick: onOpenShopDirectory ?? onOpenStore },
                   { label: isRtl ? 'أعمالي' : 'My Biz', icon: Building2, color: '#eab308', onClick: onOpenBusinessManager ?? onOpenStore },
-                  { label: isRtl ? 'المحفظة' : 'Wallet', icon: Wallet, color: '#4ade80', onClick: onOpenWalletHistory ?? onOpenSettings },
+                  { label: isRtl ? 'المحفظة' : 'Wallet', icon: Wallet, color: '#86efac', onClick: onOpenWalletHistory ?? onOpenSettings },
                   { label: isRtl ? 'الشروحات' : 'Guides', icon: BookOpen, color: '#a78bfa', onClick: onOpenTutorials },
-                  { label: t(lang, 'appWeather'), icon: CloudSun, color: '#60a5fa', onClick: () => setSubApp('weather') },
+                  { label: t(lang, 'appWeather'), icon: CloudSun, color: '#93c5fd', onClick: () => setSubApp('weather') },
                   { label: t(lang, 'appNotifications'), icon: Bell, color: '#f43f5e', onClick: () => setSubApp('notifications') },
                   { label: t(lang, 'appSettings'), icon: Settings, color: '#94a3b8', onClick: onOpenSettings },
                 ].map((app) => {

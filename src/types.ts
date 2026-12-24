@@ -263,13 +263,20 @@ export interface InteractionPrompt {
     | 'enter_taxi'
     | 'npc_talk'
     | 'city_shop'
-    | 'property_visit';
+    | 'property_visit'
+    | 'atm_use'
+    | 'bank_counter'
+    | 'exit_interior'
+    | 'gym_workout'
+    | 'hospital_care'
+    | 'police_desk';
   icon: string;
   distance: number;
   vehicleId?: string;
   npcId?: string;
   businessId?: string;
   propertyId?: string;
+  atmId?: string;
 }
 
 export interface LightStates {
@@ -357,6 +364,10 @@ export interface GameState {
   ownedBusinesses?: Record<string, OwnedBusinessState>;
   shopStocks?: Record<string, Record<string, number>>;
   jobStats?: JobStats;
+  // Expanded banking, employment & walk-in interiors state
+  bankAccount?: BankAccountState;
+  hiredBusinessIds?: string[];
+  activeInteriorBusinessId?: string | null;
 }
 
 export interface StoreItemDef {
@@ -428,7 +439,11 @@ export type ActiveModal =
   | 'buyany'
   | 'sellany'
   | 'business_manager'
-  | 'wallet_history';
+  | 'wallet_history'
+  | 'bank_app'
+  | 'atm_modal'
+  | 'job_finder'
+  | 'services_directory';
 
 export type RepairPartId =
   | 'screw_0'
@@ -489,6 +504,10 @@ export type TransactionKind =
   | 'repair_job'
   | 'vehicle'
   | 'npc_trade'
+  | 'bank_deposit'
+  | 'bank_withdraw'
+  | 'bank_transfer'
+  | 'card_payment'
   | 'other';
 
 export interface FinancialTransaction {
@@ -593,6 +612,13 @@ export interface BusinessCatalogDef {
   linkedPropertyId?: string;
   descAr: string;
   descEn: string;
+  interiorType?: InteriorType;
+  buildingKind?: BuildingKind;
+  minReputation?: number;
+  workHoursAr?: string;
+  workHoursEn?: string;
+  responsibilitiesAr?: string;
+  responsibilitiesEn?: string;
 }
 
 export interface HiredEmployee {
@@ -672,3 +698,76 @@ export interface PropertyListing {
   offers: PropertyOffer[];
 }
 
+export type InteriorType =
+  | 'bank'
+  | 'police'
+  | 'hospital'
+  | 'pharmacy'
+  | 'gym'
+  | 'supermarket'
+  | 'restaurant'
+  | 'workshop'
+  | 'civic'
+  | 'shop';
+
+export type BuildingKind =
+  | 'bank'
+  | 'police'
+  | 'fire'
+  | 'ambulance'
+  | 'hospital'
+  | 'clinic'
+  | 'pharmacy'
+  | 'lab'
+  | 'gym'
+  | 'sports'
+  | 'supermarket'
+  | 'bakery'
+  | 'restaurant'
+  | 'cafe'
+  | 'gas_station'
+  | 'dealership'
+  | 'workshop'
+  | 'civic'
+  | 'school'
+  | 'university'
+  | 'post_office'
+  | 'library'
+  | 'shop';
+
+export interface BankTransaction {
+  id: string;
+  kind: 'deposit' | 'withdraw' | 'transfer_out' | 'transfer_in' | 'card_purchase' | 'salary';
+  amount: number;
+  labelAr: string;
+  labelEn: string;
+  timestamp: string;
+  counterparty?: string;
+}
+
+export interface BankAccountState {
+  hasAccount: boolean;
+  bankBranchId: string | null;
+  accountNumber: string;
+  cardNumber: string;
+  cardLast4: string;
+  cardExpiry: string;
+  holderName: string;
+  pin: string;
+  balance: number;
+  cardFrozen: boolean;
+  transactions: BankTransaction[];
+}
+
+export interface AtmLocationDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  districtId: string;
+  x: number;
+  z: number;
+  bankNameAr: string;
+  bankNameEn: string;
+  acceptsDeposit: boolean;
+  linkedBusinessId?: string;
+}

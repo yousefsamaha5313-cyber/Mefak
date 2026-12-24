@@ -9,7 +9,9 @@ import {
   Heart,
   Clock,
   CheckCircle2,
+  Landmark,
 } from 'lucide-react';
+import { BUSINESS_CATALOG } from '../data/businesses';
 import { ALL_ITEMS_BY_ID } from '../data/catalog';
 import { CITY_DISTRICTS } from '../data/cityMap';
 import { getNpcTaskOffer } from '../data/npcs';
@@ -35,6 +37,9 @@ interface NpcInteractModalProps {
   onAcceptTask: (task: NpcActiveTask) => void;
   onCompleteTask: (task: NpcActiveTask) => void;
   onOpenBusiness: (bizId: string) => void;
+  hiredBusinessIds?: string[];
+  onApplyForJob?: (bizId: string) => void;
+  onOpenBankApp?: () => void;
   onClose: () => void;
 }
 
@@ -52,6 +57,9 @@ export function NpcInteractModal({
   onAcceptTask,
   onCompleteTask,
   onOpenBusiness,
+  hiredBusinessIds = [],
+  onApplyForJob,
+  onOpenBankApp,
   onClose,
 }: NpcInteractModalProps) {
   const isRtl = lang === 'ar-eg';
@@ -59,6 +67,10 @@ export function NpcInteractModal({
   const [negotiateDiscount, setNegotiateDiscount] = useState(0);
   const [replyText, setReplyText] = useState<string>('');
   const district = CITY_DISTRICTS.find((d) => d.id === npc.districtId);
+  const linkedBiz = npc.linkedBusinessId
+    ? BUSINESS_CATALOG.find((b) => b.id === npc.linkedBusinessId) ?? null
+    : null;
+  const isHiredHere = linkedBiz ? hiredBusinessIds.includes(linkedBiz.id) : false;
 
   const taskOffer = getNpcTaskOffer(npc, day + relation.tasksDone + npc.nameEn.length);
   const thisNpcHasActiveTask = activeTask && activeTask.npcId === npc.id;
@@ -170,15 +182,56 @@ export function NpcInteractModal({
                 <span>{isRtl ? 'اسأل عن الطريق للبحيرة' : 'Ask Directions'}</span>
               </button>
 
-              {npc.linkedBusinessId && (
-                <button
-                  type="button"
-                  onClick={() => onOpenBusiness(npc.linkedBusinessId!)}
-                  className="min-h-[42px] px-3 rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer col-span-2"
-                >
-                  <Briefcase className="w-4 h-4" />
-                  <span>{isRtl ? 'افتح المحل / قدّم على شغل' : 'Open Shop / Apply for Job'}</span>
-                </button>
+              {linkedBiz && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onOpenBusiness(linkedBiz.id)}
+                    className="min-h-[42px] px-3 rounded-xl bg-[#f5a623] hover:bg-[#fbbf24] text-[#0a1628] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Briefcase className="w-4 h-4" />
+                    <span>{isRtl ? 'افتح المكان / خدمات' : 'Open Place / Services'}</span>
+                  </button>
+                  {linkedBiz.jobRole && onApplyForJob && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onApplyForJob(linkedBiz.id);
+                        setReplyText(
+                          isHiredHere
+                            ? isRtl
+                              ? 'إنت أصلاً متعيّن عندنا! تقدر تبدأ ورديتك من شاشة المحل.'
+                              : 'You are already hired here! Start your shift from the shop panel.'
+                            : isRtl
+                            ? 'تم استلام طلب التوظيف ومراجعته حالياً!'
+                            : 'Your job application is being reviewed right now!'
+                        );
+                      }}
+                      className={`min-h-[42px] px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer ${
+                        isHiredHere
+                          ? 'bg-[#14532d] text-[#86efac] border border-[#4ade80]/50'
+                          : 'bg-[#22c55e] hover:bg-[#4ade80] text-[#052e16]'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {isHiredHere
+                          ? isRtl ? 'متعيّن هنا ✓' : 'Hired Here ✓'
+                          : isRtl ? 'قدّم على شغل' : 'Apply for Job'}
+                      </span>
+                    </button>
+                  )}
+                  {linkedBiz.buildingKind === 'bank' && onOpenBankApp && (
+                    <button
+                      type="button"
+                      onClick={onOpenBankApp}
+                      className="min-h-[42px] px-3 rounded-xl bg-[#0284c7] hover:bg-[#0ea5e9] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer col-span-2"
+                    >
+                      <Landmark className="w-4 h-4" />
+                      <span>{isRtl ? 'افتح حساب بنكي / استخدم البطاقة' : 'Open Bank Account / Banking'}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
 

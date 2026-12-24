@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  BusinessCatalogDef,
   CameraView,
   DoorStates,
   DriveTelemetry,
@@ -40,8 +41,19 @@ import {
   InteractiveMultimeterRig,
   MULTIMETER_POINT_BY_ID,
 } from './multimeter3D';
+import {
+  buildWorkbenchToolsRig,
+  HandheldToolTelemetry,
+  HandGripPose,
+  mapRepairToolToWorkbenchTool,
+  mapWorkbenchToolToRepairTool,
+  TOOL_SLOTS,
+  WorkbenchToolId,
+  WorkbenchToolsRig,
+} from './handTools3D';
 import { buildVintageRadio, VintageRadioRig } from './radioModel';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import { ActiveInteriorHandle, buildWalkInInterior } from './interiors';
 import { buildEgyptianWorld, ColliderBox, WorldHandles } from './worldBuilder';
 
 export interface EngineCallbacks {
@@ -61,6 +73,9 @@ export interface EngineCallbacks {
   onTaxiArrivedDest?: (fareEgp: number) => void;
   onMultimeterTelemetry?: (telemetry: MultimeterTelemetry) => void;
   onMultimeterFaultDiagnosed?: () => void;
+  onHandToolTelemetry?: (telemetry: HandheldToolTelemetry) => void;
+  onManualToolActionComplete?: (partId: RepairPartId, tool: RepairTool) => void;
+  onWorkbenchToolGrabbed?: (tool: RepairTool) => void;
 }
 
 export interface EngineSyncState {
@@ -119,11 +134,28 @@ export class MefakEngine {
   private workbenchStage: THREE.Group;
   private benchRadio: VintageRadioRig;
   private multimeterRig: InteractiveMultimeterRig;
+  private handToolsRig: WorkbenchToolsRig;
   private playerRig: ArticulatedHumanRig;
   private audio: MefakAudioEngine;
   private callbacks: EngineCallbacks;
   private isSoftwareGl: boolean;
   private raycaster = new THREE.Raycaster();
+
+  // Physical handheld 3D workshop tool state
+  private heldTool: WorkbenchToolId | null = null;
+  private draggingHeldTool = false;
+  private handTargetPos = new THREE.Vector3(1.1, 0.3, -0.75);
+  private toolSqueeze = 0; // 0=open, 1=closed/clamped
+  private toolTwistDir: -1 | 0 | 1 = 0;
+  private toolTwistAngle = 0;
+  private screwManualProgress = [0, 0, 0, 0];
+  private activeScrewIdx: number | null = null;
+  private solderHeatProgress = 0;
+  private alignedPart: RepairPartId | null = null;
+  private holdingSmallPart: RepairPartId | 'spare_cap' | null = null;
+  private lastHandTelSig = '';
+  private lastScrewTickAudio = 0;
+  private spareCapAvailable = true;
 
   private state: EngineSyncState;
   private playerPos = new THREE.Vector3(0, 0.16, 4.5);
@@ -194,6 +226,10 @@ export class MefakEngine {
 
   // Physical road-following taxi
   private taxiSim: ActiveTaxiSim | null = null;
+
+  // Walk-in furnished 3D building interior stage
+  private activeInterior: ActiveInteriorHandle | null = null;
+  private exteriorReturnPos: { x: number; z: number; yaw: number } | null = null;
 
   constructor(
     container: HTMLElement,
@@ -288,19 +324,8 @@ export class MefakEngine {
     this.benchRadio = buildVintageRadio(this.textures);
     this.benchRadio.root.position.set(0, 0.02, 0);
 
-    const trayMat = new THREE.MeshStandardMaterial({ color: 0xd0d7e2, metalness: 0.92, roughness: 0.22 });
-    const trayBase = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.05, 0.64), trayMat);
-    trayBase.position.set(-1.62, -0.84, 0.45);
-    const trayLip = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.09, 0.7), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.38 }));
-    trayLip.position.set(-1.62, -0.85, 0.45);
-    [-0.25, -0.05, 0.14].forEach((ox, i) => {
-      const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 10), trayMat);
-      sc.position.set(-1.62 + ox, -0.805, 0.38 + (i % 2) * 0.12);
-      this.workbenchStage.add(sc);
-    });
     this.multimeterRig = buildInteractiveMultimeter(this.benchRadio.root, -0.86);
-    const spareCapProp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.18, 16), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.28, metalness: 0.32 }));
-    spareCapProp.position.set(-1.55, -0.75, 0.48);
+    this.handToolsRig = buildWorkbenchToolsRig();
 
     this.workbenchStage.add(
       deskSlab,
@@ -308,10 +333,8 @@ export class MefakEngine {
       backWall,
       benchKey,
       benchFill,
-      trayLip,
-      trayBase,
       this.multimeterRig.root,
-      spareCapProp,
+      this.handToolsRig.root,
       this.benchRadio.root
     );
     this.workbenchStage.visible = false;
@@ -347,7 +370,7 @@ export class MefakEngine {
 
   private applyQualityShadowScale(settings: GameSettings): void {
     const q = settings.graphicsQuality;
-    const targetFar = settings.drawDistance ?? (q === 'low' ? 280 : q === 'medium' ? 420 : q === 'high' ? 540 : 680);
+    const targetFar = settings.drawDistance ?? (q === 'low' ? 340 : q === 'medium' ? 480 : q === 'high' ? 600 : 740);
     if (this.camera.far !== targetFar) {
       this.camera.far = targetFar;
       this.camera.updateProjectionMatrix();
@@ -761,6 +784,53 @@ export class MefakEngine {
     return { x: e.mesh.position.x, z: e.mesh.position.z };
   }
 
+  /** Enter a furnished walk-in 3D interior matched to a real building function. */
+  public enterBuildingInterior(biz: BusinessCatalogDef, staffNpcId?: string): void {
+    if (this.state.activeVehicleId) return;
+    if (!this.exteriorReturnPos) {
+      this.exteriorReturnPos = {
+        x: this.playerPos.x,
+        z: this.playerPos.z,
+        yaw: this.playerYaw,
+      };
+    }
+    if (this.activeInterior) {
+      this.scene.remove(this.activeInterior.group);
+      this.activeInterior.dispose();
+      this.activeInterior = null;
+    }
+    const handle = buildWalkInInterior(biz, this.textures, staffNpcId);
+    this.activeInterior = handle;
+    this.scene.add(handle.group);
+    this.playerPos.set(handle.spawnPos.x, 0.16, handle.spawnPos.z);
+    this.playerYaw = handle.spawnPos.yaw;
+    this.playerPitch = -0.04;
+    this.lastPromptId = null;
+    this.callbacks.onInteractPromptChange(null);
+    this.audio.playSfx('door');
+  }
+
+  /** Exit the active walk-in 3D interior back to the exact street door outside. */
+  public exitBuildingInterior(): void {
+    if (this.activeInterior) {
+      this.scene.remove(this.activeInterior.group);
+      this.activeInterior.dispose();
+      this.activeInterior = null;
+    }
+    const ret = this.exteriorReturnPos ?? { x: 0, z: 3.5, yaw: 0 };
+    this.exteriorReturnPos = null;
+    this.playerPos.set(ret.x, 0.16, ret.z);
+    this.playerYaw = ret.yaw;
+    this.playerPitch = -0.04;
+    this.lastPromptId = null;
+    this.callbacks.onInteractPromptChange(null);
+    this.audio.playSfx('door');
+  }
+
+  public isInsideInterior(): boolean {
+    return this.activeInterior !== null;
+  }
+
   public rotateWorkbenchRadio(deltaYaw: number): void {
     this.workbenchYaw += deltaYaw;
   }
@@ -811,6 +881,230 @@ export class MefakEngine {
   public resetMultimeterProbes(): void {
     this.multimeterRig.resetProbes();
     this.evaluateAndEmitMultimeter(false, false);
+  }
+
+  // --- Physical 3D Handheld Workshop Tools Public Controls ---
+  public setSpareCapAvailable(available: boolean): void {
+    this.spareCapAvailable = available;
+  }
+
+  public pickUpWorkbenchTool(toolId: WorkbenchToolId): void {
+    if (this.heldTool === toolId) return;
+    if (toolId === 'spare_cap' && (!this.spareCapAvailable || this.state.radioRepair.capacitorReplaced)) return;
+    this.heldTool = toolId;
+    this.toolSqueeze = 0;
+    this.toolTwistDir = 0;
+    this.solderHeatProgress = 0;
+    this.activeScrewIdx = null;
+    this.holdingSmallPart = toolId === 'spare_cap' ? 'spare_cap' : null;
+    // Lift smoothly from the tool's ACTUAL resting location on the workbench (never teleport onto the radio!)
+    const slot = TOOL_SLOTS[toolId];
+    this.handTargetPos.set(
+      slot.restPos.x * 0.85,
+      Math.max(-0.35, slot.restPos.y + 0.45),
+      Math.max(-0.55, slot.restPos.z - 0.15)
+    );
+    // Sync dock selection if it maps to a RepairTool
+    const dockTool = mapWorkbenchToolToRepairTool(toolId);
+    if (dockTool) this.callbacks.onWorkbenchToolGrabbed?.(dockTool);
+    this.audio.playSfx('click');
+    this.emitHandToolTelemetry(true);
+  }
+
+  public putBackWorkbenchTool(): void {
+    if (!this.heldTool) return;
+    // Clear any partial screw twist override
+    if (this.activeScrewIdx !== null) {
+      this.benchRadio.setManualScrewProgress(this.activeScrewIdx, null);
+    }
+    this.heldTool = null;
+    this.draggingHeldTool = false;
+    this.toolSqueeze = 0;
+    this.toolTwistDir = 0;
+    this.solderHeatProgress = 0;
+    this.activeScrewIdx = null;
+    this.alignedPart = null;
+    this.holdingSmallPart = null;
+    this.audio.playSfx('click');
+    this.emitHandToolTelemetry(true);
+  }
+
+  public setToolTwistDirection(dir: -1 | 0 | 1): void {
+    this.toolTwistDir = dir;
+  }
+
+  public setToolSqueeze(closed: boolean): void {
+    this.toolSqueeze = closed ? 1 : 0;
+    if (closed && this.heldTool) {
+      this.audio.playSfx('click');
+      // If pinching with tweezers over the spare capacitor inside the tray, grip it!
+      if (this.heldTool === 'tweezers' && this.spareCapAvailable && !this.state.radioRepair.capacitorReplaced) {
+        const tip = new THREE.Vector3();
+        this.handToolsRig.getToolTipStagePos('tweezers', tip);
+        const capDist = tip.distanceTo(TOOL_SLOTS.spare_cap.restPos);
+        if (capDist < 0.38) {
+          this.holdingSmallPart = 'spare_cap';
+          this.emitHandToolTelemetry(true);
+          return;
+        }
+      }
+      // If gripping with pliers or tweezers over an aligned wire, allow manual pull/push action
+      if (this.alignedPart && (this.heldTool === 'pliers' || this.heldTool === 'tweezers')) {
+        this.triggerManualToolAction();
+      }
+    } else if (!closed) {
+      // Releasing tweezers over the capacitor pads installs it!
+      if (this.heldTool === 'tweezers' && this.holdingSmallPart === 'spare_cap' && this.alignedPart === 'capacitor') {
+        this.callbacks.onManualToolActionComplete?.('capacitor', 'part');
+        this.holdingSmallPart = null;
+      }
+    }
+    this.emitHandToolTelemetry(true);
+  }
+
+  public toggleToolSqueeze(): void {
+    this.setToolSqueeze(this.toolSqueeze < 0.5);
+  }
+
+  public triggerManualToolAction(): void {
+    if (!this.heldTool) return;
+    const part = this.alignedPart;
+    if (!part) return;
+    if (this.heldTool === 'pliers' && (part === 'wire_red' || part === 'wire_black' || part === 'wire_yellow' || part === 'antenna')) {
+      this.callbacks.onManualToolActionComplete?.(part, 'pliers');
+      this.toolSqueeze = 0;
+      this.emitHandToolTelemetry(true);
+      return;
+    }
+    if (this.heldTool === 'tweezers' && (part === 'wire_red' || part === 'wire_black' || part === 'wire_yellow')) {
+      this.callbacks.onManualToolActionComplete?.(part, 'tweezers');
+      this.toolSqueeze = 0;
+      this.emitHandToolTelemetry(true);
+      return;
+    }
+    if (this.heldTool === 'spare_cap' && part === 'capacitor') {
+      this.callbacks.onManualToolActionComplete?.('capacitor', 'part');
+      this.putBackWorkbenchTool();
+    }
+  }
+
+  /** Guide the virtual hand to smoothly grab the tool corresponding to dock selection (never teleporting to radio!). */
+  public syncDockToolSelection(tool: RepairTool): void {
+    const wbTool = mapRepairToolToWorkbenchTool(tool);
+    if (!wbTool) {
+      if (this.heldTool && this.heldTool !== 'parts_tray') {
+        this.putBackWorkbenchTool();
+      }
+      return;
+    }
+    if (this.heldTool !== wbTool) {
+      this.pickUpWorkbenchTool(wbTool);
+    }
+  }
+
+  private raycastWorkbenchTool(clientX: number, clientY: number): WorkbenchToolId | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.handToolsRig.allPickables, false);
+    if (hits.length > 0) {
+      return (hits[0].object.userData.toolId as WorkbenchToolId) || null;
+    }
+    return null;
+  }
+
+  private emitHandToolTelemetry(force = false): void {
+    const r = this.state.radioRepair;
+    const screwsInTray = r.screwsRemoved.filter(Boolean).length;
+    let actionKind: HandheldToolTelemetry['actionKind'] = 'none';
+    let progress = 0;
+    let hintAr = 'المس أي عدة على الترابيزة عشان تمسكها بإيدك.';
+    let hintEn = 'Tap any tool on the workbench to pick it up by hand.';
+
+    if (this.heldTool === 'parts_tray') {
+      actionKind = 'tray_move';
+      hintAr = `اسحب العلبة لنقلها على الترابيزة (${screwsInTray} مسامير جواها).`;
+      hintEn = `Drag the magnetic tray across the bench (${screwsInTray} screws inside).`;
+    } else if (this.heldTool === 'screwdriver' || this.heldTool === 'flathead') {
+      if (this.alignedPart && this.alignedPart.startsWith('screw_')) {
+        const idx = Number(this.alignedPart.split('_')[1]);
+        const isOut = r.screwsRemoved[idx];
+        actionKind = isOut ? 'tighten' : 'unscrew';
+        progress = isOut ? 1 - this.screwManualProgress[idx] : this.screwManualProgress[idx];
+        hintAr = isOut
+          ? 'لف المفك يمين (ربط) لحد ما المسمار يرجع مكانه!'
+          : 'لف المفك شمال (فك) لحد ما المسمار يخرج في العلبة!';
+        hintEn = isOut
+          ? 'Hold Tighten (CW) until the screw seats back in!'
+          : 'Hold Loosen (CCW) until the screw backs out into the tray!';
+      } else {
+        hintAr = 'اسحب طرف المفك وحطه على أحد المسامير الـ 4.';
+        hintEn = 'Drag the screwdriver tip onto one of the 4 screws.';
+      }
+    } else if (this.heldTool === 'pliers') {
+      if (this.alignedPart && (this.alignedPart.startsWith('wire_') || this.alignedPart === 'antenna')) {
+        actionKind = 'grip_wire';
+        hintAr = 'اقفل فك الزرادية عشان تمسك السلك وتفصله أو توصله!';
+        hintEn = 'Close the pliers jaws to grip and pull the wire!';
+      } else {
+        hintAr = 'قرّب الزرادية من أي سلك (أحمر/أسود/أصفر) أو الإريال.';
+        hintEn = 'Move the pliers jaws to a wire or antenna.';
+      }
+    } else if (this.heldTool === 'tweezers') {
+      if (this.alignedPart === 'capacitor' && this.holdingSmallPart === 'spare_cap') {
+        actionKind = 'place_part';
+        hintAr = 'افتح الملقط عشان تركّب المكثف الجديد على البوردة!';
+        hintEn = 'Release tweezers to place the new capacitor onto the PCB!';
+      } else if (this.alignedPart) {
+        actionKind = 'pinch_part';
+        hintAr = 'اضغط "قفل/فتح" للتحكم في سن الملقط.';
+        hintEn = 'Use Pinch/Release to grip tiny components.';
+      } else {
+        hintAr = 'اسحب الملقط لالتقاط المكثف من العلبة أو سحب الأسلاك الدقيقة.';
+        hintEn = 'Move tweezers to pick small parts or grip delicate wires.';
+      }
+    } else if (this.heldTool === 'soldering') {
+      if (this.alignedPart === 'capacitor') {
+        actionKind = 'solder_cap';
+        progress = this.solderHeatProgress;
+        hintAr = 'ثبّت سن الكاوية السخنة على أطراف المكثف لحد ما يكتمل اللحام 100%!';
+        hintEn = 'Hold hot soldering tip steadily on the capacitor leads until 100%!';
+      } else if (!r.backCoverRemoved) {
+        hintAr = 'شيل الغطاء الخلفي الأول عشان توصل للبوردة وأطراف اللحام.';
+        hintEn = 'Remove the back cover first to reach the PCB solder joints.';
+      } else {
+        hintAr = 'قرّب سن الكاوية السخنة من المكثف الأزرق/البايظ على البوردة.';
+        hintEn = 'Bring the heated tip to the capacitor leads on the green PCB.';
+      }
+    } else if (this.heldTool === 'spare_cap') {
+      if (this.alignedPart === 'capacitor') {
+        actionKind = 'place_part';
+        hintAr = 'اضغط "تركيب" أو سيب المكثف فوق مكانه على البوردة.';
+        hintEn = 'Tap Place or release directly over the PCB capacitor slot.';
+      } else {
+        hintAr = 'اسحب المكثف الجديد لمكانه على البوردة الخضراء.';
+        hintEn = 'Drag the spare capacitor onto the PCB slot.';
+      }
+    }
+
+    const sig = `${this.heldTool}|${this.alignedPart}|${actionKind}|${Math.round(progress * 20)}|${this.toolSqueeze}|${this.holdingSmallPart}|${screwsInTray}|${this.spareCapAvailable}`;
+    if (!force && sig === this.lastHandTelSig) return;
+    this.lastHandTelSig = sig;
+    this.callbacks.onHandToolTelemetry?.({
+      heldTool: this.heldTool,
+      restingCount: this.heldTool ? 6 : 7,
+      alignedPart: this.alignedPart,
+      actionKind,
+      progress,
+      jawsClosed: this.toolSqueeze > 0.5,
+      holdingSmallPart: this.holdingSmallPart,
+      screwsInTray,
+      spareCapInTray: this.spareCapAvailable && !r.capacitorReplaced && this.heldTool !== 'spare_cap',
+      canPutBack: this.heldTool !== null,
+      hintAr,
+      hintEn,
+    });
   }
 
   private evaluateAndEmitMultimeter(playBeepOnContact: boolean, invalidContact: boolean): void {
@@ -976,9 +1270,10 @@ export class MefakEngine {
     this.audio.unlock();
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Two-finger pinch zoom / pan on repair workbench
+    // Two-finger pinch zoom / pan on repair workbench (always wins cleanly!)
     if (this.state.workbenchActive && this.activePointers.size === 2) {
       this.draggingLook = false;
+      this.draggingHeldTool = false;
       this.panningBench = false;
       this.multimeterRig.grabbed = null;
       const pts = Array.from(this.activePointers.values());
@@ -992,7 +1287,6 @@ export class MefakEngine {
       const hitProbe = this.raycastProbe(e.clientX, e.clientY);
       if (hitProbe) {
         this.multimeterRig.grabbed = hitProbe;
-        // Unpin immediately so player can pull the probe freely away
         if (hitProbe === 'red') this.multimeterRig.redPinned = null;
         else this.multimeterRig.blackPinned = null;
         this.draggingLook = false;
@@ -1000,8 +1294,42 @@ export class MefakEngine {
         const pLocal = new THREE.Vector3();
         if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
           this.multimeterRig.setProbeWorldPos(hitProbe, pLocal);
+          this.handTargetPos.copy(pLocal);
         }
         return;
+      }
+    }
+
+    // Physical 3D Workbench Tool grabbing / dragging (direct touch on any tool OR dragging held tool!)
+    if (this.state.workbenchActive && e.button === 0 && !e.shiftKey) {
+      const hitTool = this.raycastWorkbenchTool(e.clientX, e.clientY);
+      if (hitTool && hitTool !== this.heldTool) {
+        this.pickUpWorkbenchTool(hitTool);
+        this.draggingHeldTool = true;
+        this.draggingLook = false;
+        this.renderer.domElement.style.cursor = 'grabbing';
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (this.heldTool) {
+        // Grab the held tool directly OR drag near the radio to position its working tip precisely!
+        const hitRadio = this.raycastRadio(e.clientX, e.clientY);
+        if (hitTool === this.heldTool || hitRadio) {
+          this.draggingHeldTool = true;
+          this.draggingLook = false;
+          this.renderer.domElement.style.cursor = 'grabbing';
+          const pLocal = new THREE.Vector3();
+          if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+            const slot = TOOL_SLOTS[this.heldTool];
+            this.handTargetPos.set(
+              pLocal.x,
+              Math.max(-0.74, pLocal.y),
+              THREE.MathUtils.clamp(pLocal.z - slot.tipLocalOffset.y * 0.25, -0.95, 0.85)
+            );
+          }
+          this.pointerDownPos = { x: e.clientX, y: e.clientY };
+          return;
+        }
       }
     }
 
@@ -1035,17 +1363,41 @@ export class MefakEngine {
       return;
     }
 
-    // 2. Active multimeter probe dragging with live auto-detection when tip touches a valid pad!
+    // 2. Active physical handheld 3D tool dragging (anti-clipping bounds keep tool out of desk!)
+    if (this.state.workbenchActive && this.draggingHeldTool && this.heldTool) {
+      const pLocal = new THREE.Vector3();
+      if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+        if (this.heldTool === 'parts_tray') {
+          this.handTargetPos.set(
+            THREE.MathUtils.clamp(pLocal.x, -2.6, 1.0),
+            -0.78,
+            THREE.MathUtils.clamp(pLocal.z, -0.5, 1.15)
+          );
+          TOOL_SLOTS.parts_tray.restPos.set(this.handTargetPos.x, -0.84, this.handTargetPos.z);
+        } else {
+          this.handTargetPos.set(
+            THREE.MathUtils.clamp(pLocal.x, -2.2, 2.4),
+            THREE.MathUtils.clamp(pLocal.y, -0.74, 0.92),
+            THREE.MathUtils.clamp(pLocal.z - 0.14, -1.0, 0.88)
+          );
+        }
+      }
+      return;
+    }
+
+    // 3. Active multimeter probe dragging with live auto-detection when tip touches a valid pad!
     if (this.state.workbenchActive && this.multimeterRig.grabbed) {
       const probe = this.multimeterRig.grabbed;
       const pLocal = new THREE.Vector3();
       if (this.pointerToStageLocal(e.clientX, e.clientY, pLocal)) {
+        this.handTargetPos.copy(pLocal);
         const nearPad = this.multimeterRig.getNearestPad(pLocal, this.state.radioRepair, 0.16);
         if (nearPad) {
           const def = MULTIMETER_POINT_BY_ID[nearPad];
           const snapPos = def.localPos.clone().add(this.benchRadio.root.position);
           snapPos.z -= 0.01;
           this.multimeterRig.setProbeWorldPos(probe, snapPos);
+          this.handTargetPos.copy(snapPos);
           // Preview live reading right on contact (no button needed!)
           const previewRed = probe === 'red' ? nearPad : this.multimeterRig.redPinned;
           const previewBlack = probe === 'black' ? nearPad : this.multimeterRig.blackPinned;
@@ -1147,6 +1499,28 @@ export class MefakEngine {
       return;
     }
 
+    // Release held tool drag (if returned close to its resting rack slot, set it down gently!)
+    if (this.draggingHeldTool && this.heldTool) {
+      this.draggingHeldTool = false;
+      this.renderer.domElement.style.cursor = 'grab';
+      const slot = TOOL_SLOTS[this.heldTool];
+      if (this.heldTool === 'spare_cap' && this.alignedPart === 'capacitor') {
+        this.callbacks.onManualToolActionComplete?.('capacitor', 'part');
+        this.putBackWorkbenchTool();
+        return;
+      }
+      if (this.heldTool !== 'parts_tray' && this.handTargetPos.distanceTo(slot.restPos) < 0.42) {
+        this.putBackWorkbenchTool();
+        return;
+      }
+      if (this.heldTool === 'parts_tray') {
+        this.putBackWorkbenchTool();
+        return;
+      }
+      this.emitHandToolTelemetry(true);
+      return;
+    }
+
     if (!this.draggingLook) return;
     this.draggingLook = false;
     this.panningBench = false;
@@ -1208,7 +1582,14 @@ export class MefakEngine {
   }
 
   private collidesStatic(nx: number, nz: number, pad = 0.42): boolean {
-    if (nx < -312.0 || nx > 312.0 || nz < -312.0 || nz > 312.0) return true;
+    if (this.activeInterior) {
+      for (let i = 0; i < this.activeInterior.colliders.length; i++) {
+        const c = this.activeInterior.colliders[i];
+        if (nx + pad > c.minX && nx - pad < c.maxX && nz + pad > c.minZ && nz - pad < c.maxZ) return true;
+      }
+      return false;
+    }
+    if (nx < -512.0 || nx > 512.0 || nz < -512.0 || nz > 512.0) return true;
     for (let i = 0; i < this.world.colliders.length; i++) {
       const c = this.world.colliders[i];
       if (nx + pad > c.minX && nx - pad < c.maxX && nz + pad > c.minZ && nz - pad < c.maxZ) return true;
@@ -1254,6 +1635,18 @@ export class MefakEngine {
     if (this.state.activeVehicleId) return null;
     let best: InteractionPrompt | null = null;
     let bestDist = Infinity;
+
+    // 0. If inside a furnished walk-in 3D interior, prioritize interior doors/ATMs/counters/staff
+    if (this.activeInterior) {
+      for (const item of this.activeInterior.interactives) {
+        const d = Math.hypot(this.playerPos.x - item.pos.x, this.playerPos.z - item.pos.z);
+        if (d <= item.radius && d < bestDist) {
+          bestDist = d;
+          best = { ...item.prompt, distance: d };
+        }
+      }
+      return best;
+    }
 
     // 1. World buildings & furniture
     for (const item of this.world.interactives) {
@@ -1337,8 +1730,8 @@ export class MefakEngine {
         this.callbacks.onTaxiStatusChange?.('waiting');
       } else {
         // Arrived physically at destination!
-        const dropX = Math.max(-34, Math.min(34, ts.destPos.x + (ts.destPos.x >= 0 ? -1.8 : 1.8)));
-        const dropZ = Math.max(-34, Math.min(34, ts.destPos.z));
+        const dropX = Math.max(-505, Math.min(505, ts.destPos.x + (ts.destPos.x >= 0 ? -1.8 : 1.8)));
+        const dropZ = Math.max(-505, Math.min(505, ts.destPos.z));
         this.playerPos.set(dropX, 0.16, dropZ);
         this.scene.remove(ts.mesh);
         const fare = ts.fareEgp;
@@ -1392,6 +1785,14 @@ export class MefakEngine {
     });
 
     this.world.updateLivingWorld(dt, this.elapsed, blocked, this.playerPos.x, this.playerPos.z);
+    if (this.activeInterior) {
+      for (const s of this.activeInterior.staffRigs) {
+        s.rig.updatePose('stand', this.elapsed + s.phase, 0);
+      }
+      if (this.scene.fog && 'density' in this.scene.fog) {
+        (this.scene.fog as THREE.FogExp2).density = 0.002;
+      }
+    }
     this.world.applyDoors(this.state.doors, dt);
     this.world.applyTimeAndWeather(this.state.hour, this.state.minute, this.state.weather, dt, this.scene);
     this.radioRig.applyState(this.state.radioRepair, dt);
@@ -1436,6 +1837,143 @@ export class MefakEngine {
 
       // Update sculpted 3D multimeter, flexible probe wires & glowing contact pads
       this.multimeterRig.update(dt, this.elapsed, this.state.activeTool === 'multimeter', this.state.radioRepair);
+
+      // Update physical 3D handheld tools, articulated virtual hand, alignment detection & manual actions
+      const radioR = this.state.radioRepair;
+      const tipPos = _vec3;
+      let nextAligned: RepairPartId | null = null;
+      let solderGlowPos: THREE.Vector3 | null = null;
+      const tmpPartPos = _forward;
+
+      if (this.heldTool) {
+        this.handToolsRig.getToolTipStagePos(this.heldTool, tipPos);
+        // Also check hand target center for ergonomic tolerance at zoomed angles
+        const checkPos = this.handTargetPos;
+
+        if (this.heldTool === 'screwdriver' || this.heldTool === 'flathead') {
+          let bestScrew: number | null = null;
+          let bestD = 0.28;
+          for (let si = 0; si < 4; si++) {
+            this.benchRadio.getPartLocalPos(`screw_${si}` as RepairPartId, tmpPartPos);
+            tmpPartPos.add(this.benchRadio.root.position);
+            const d = Math.min(tipPos.distanceTo(tmpPartPos), checkPos.distanceTo(tmpPartPos));
+            if (d < bestD) {
+              bestD = d;
+              bestScrew = si;
+            }
+          }
+          if (bestScrew !== null) {
+            nextAligned = `screw_${bestScrew}` as RepairPartId;
+            if (this.activeScrewIdx !== bestScrew) {
+              if (this.activeScrewIdx !== null) this.benchRadio.setManualScrewProgress(this.activeScrewIdx, null);
+              this.activeScrewIdx = bestScrew;
+              this.screwManualProgress[bestScrew] = radioR.screwsRemoved[bestScrew] ? 1 : 0;
+            }
+            // Apply real manual continuous turning when holding Twist CCW / CW!
+            if (this.toolTwistDir !== 0) {
+              this.toolTwistAngle += this.toolTwistDir * dt * 8.5;
+              const prevP = this.screwManualProgress[bestScrew];
+              // CCW (-1) loosens (0 -> 1), CW (+1) tightens (1 -> 0)
+              const delta = this.toolTwistDir === -1 ? dt * 0.72 : -dt * 0.72;
+              const nextP = THREE.MathUtils.clamp(prevP + delta, 0, 1);
+              this.screwManualProgress[bestScrew] = nextP;
+              this.benchRadio.setManualScrewProgress(bestScrew, nextP);
+              if (this.elapsed - this.lastScrewTickAudio > 0.14) {
+                this.lastScrewTickAudio = this.elapsed;
+                this.audio.playSfx('screw');
+              }
+              if (!radioR.screwsRemoved[bestScrew] && nextP >= 1) {
+                this.toolTwistDir = 0;
+                this.benchRadio.setManualScrewProgress(bestScrew, null);
+                this.callbacks.onManualToolActionComplete?.(`screw_${bestScrew}` as RepairPartId, this.heldTool);
+              } else if (radioR.screwsRemoved[bestScrew] && nextP <= 0) {
+                this.toolTwistDir = 0;
+                this.benchRadio.setManualScrewProgress(bestScrew, null);
+                this.callbacks.onManualToolActionComplete?.(`screw_${bestScrew}` as RepairPartId, this.heldTool);
+              }
+            }
+          } else if (this.activeScrewIdx !== null) {
+            this.benchRadio.setManualScrewProgress(this.activeScrewIdx, null);
+            this.activeScrewIdx = null;
+          }
+        } else if (this.heldTool === 'pliers' || this.heldTool === 'tweezers') {
+          const candidates: RepairPartId[] = ['wire_red', 'wire_black', 'wire_yellow', 'antenna'];
+          if (this.heldTool === 'tweezers' && this.holdingSmallPart === 'spare_cap') {
+            candidates.push('capacitor');
+          }
+          let bestD = 0.28;
+          for (const cid of candidates) {
+            if (!radioR.backCoverRemoved && cid !== 'antenna') continue;
+            this.benchRadio.getPartLocalPos(cid, tmpPartPos);
+            tmpPartPos.add(this.benchRadio.root.position);
+            const d = Math.min(tipPos.distanceTo(tmpPartPos), checkPos.distanceTo(tmpPartPos));
+            if (d < bestD) {
+              bestD = d;
+              nextAligned = cid;
+            }
+          }
+        } else if (this.heldTool === 'soldering') {
+          if (radioR.backCoverRemoved && !radioR.capacitorReplaced) {
+            this.benchRadio.getPartLocalPos('capacitor', tmpPartPos);
+            tmpPartPos.add(this.benchRadio.root.position);
+            const d = Math.min(tipPos.distanceTo(tmpPartPos), checkPos.distanceTo(tmpPartPos));
+            if (d < 0.26) {
+              nextAligned = 'capacitor';
+              solderGlowPos = tmpPartPos.clone();
+              this.solderHeatProgress = Math.min(1, this.solderHeatProgress + dt * 0.72);
+              if (this.elapsed - this.lastScrewTickAudio > 0.22) {
+                this.lastScrewTickAudio = this.elapsed;
+                this.audio.playSfx('sizzle');
+              }
+              if (this.solderHeatProgress >= 1) {
+                this.solderHeatProgress = 0;
+                this.callbacks.onManualToolActionComplete?.('capacitor', 'soldering');
+              }
+            } else {
+              this.solderHeatProgress = Math.max(0, this.solderHeatProgress - dt * 0.85);
+            }
+          } else {
+            this.solderHeatProgress = Math.max(0, this.solderHeatProgress - dt * 1.2);
+          }
+        } else if (this.heldTool === 'spare_cap') {
+          if (radioR.backCoverRemoved && !radioR.capacitorReplaced) {
+            this.benchRadio.getPartLocalPos('capacitor', tmpPartPos);
+            tmpPartPos.add(this.benchRadio.root.position);
+            if (checkPos.distanceTo(tmpPartPos) < 0.28) {
+              nextAligned = 'capacitor';
+            }
+          }
+        }
+      } else {
+        this.solderHeatProgress = 0;
+      }
+
+      if (nextAligned !== this.alignedPart) {
+        this.alignedPart = nextAligned;
+        this.benchRadio.setHighlight(nextAligned);
+        this.callbacks.onRepairPartHover(nextAligned);
+      }
+
+      const handPose: HandGripPose = this.multimeterRig.grabbed
+        ? 'probe'
+        : this.heldTool
+        ? TOOL_SLOTS[this.heldTool].pose
+        : 'open';
+
+      this.handToolsRig.update(
+        dt,
+        this.elapsed,
+        this.heldTool,
+        this.handTargetPos,
+        handPose,
+        this.toolSqueeze,
+        this.toolTwistAngle,
+        radioR,
+        this.solderHeatProgress,
+        solderGlowPos,
+        this.spareCapAvailable
+      );
+      this.emitHandToolTelemetry(false);
 
       // Periodic realistic continuity beep while both probes hold a shorted/continuous path
       if (this.currentDmmTelemetry?.continuityBeep && this.state.activeTool === 'multimeter') {
@@ -1856,6 +2394,7 @@ export class MefakEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.audio.updateEngineSound(null, false, 0);
     this.multimeterRig.dispose();
+    this.handToolsRig.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

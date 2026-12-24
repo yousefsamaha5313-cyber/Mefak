@@ -12,7 +12,12 @@ import {
   Store,
   Landmark,
   RotateCcw,
+  CreditCard,
+  Shield,
+  Stethoscope,
+  Dumbbell,
 } from 'lucide-react';
+import { ATM_LOCATIONS } from '../data/banking';
 import { BUSINESS_CATALOG } from '../data/businesses';
 import {
   calculateTaxiFareEgp,
@@ -29,14 +34,14 @@ import { t } from '../data/i18n';
 import { PROPERTY_CATALOG } from '../data/properties';
 import { GameMode, Language, OwnedVehicle, TaxiRideState, WaypointState } from '../types';
 
-type MapCategory = 'all' | 'landmarks' | 'shops' | 'properties';
+type MapCategory = 'all' | 'banks' | 'atms' | 'police' | 'health' | 'gyms' | 'shops' | 'properties' | 'landmarks';
 
 interface UnifiedPin {
   id: string;
   nameAr: string;
   nameEn: string;
   districtId: string;
-  kind: 'landmark' | 'shop' | 'property';
+  kind: 'landmark' | 'shop' | 'property' | 'atm' | 'bank' | 'police' | 'health' | 'gym';
   x: number;
   z: number;
   roadStop: { x: number; z: number; nodeId: string };
@@ -98,18 +103,54 @@ export function CityMapModal({
       roadStop: l.roadStop,
       color: l.color,
     }));
-    const shops: UnifiedPin[] = BUSINESS_CATALOG.map((b) => ({
-      id: `shop_${b.id}`,
-      nameAr: b.nameAr,
-      nameEn: b.nameEn,
-      districtId: b.districtId,
-      kind: 'shop',
-      x: b.x,
-      z: b.z,
-      roadStop: { x: b.x, z: b.z, nodeId: 'auto' },
-      color: '#f59e0b',
-      subtitleAr: b.descAr,
-      subtitleEn: b.descEn,
+    const shops: UnifiedPin[] = BUSINESS_CATALOG.map((b) => {
+      const bk = b.buildingKind ?? 'shop';
+      const kind: UnifiedPin['kind'] =
+        bk === 'bank'
+          ? 'bank'
+          : bk === 'police' || bk === 'fire' || bk === 'ambulance'
+          ? 'police'
+          : bk === 'hospital' || bk === 'clinic' || bk === 'pharmacy'
+          ? 'health'
+          : bk === 'gym' || bk === 'sports'
+          ? 'gym'
+          : 'shop';
+      const color =
+        kind === 'bank'
+          ? '#eab308'
+          : kind === 'police'
+          ? '#3b82f6'
+          : kind === 'health'
+          ? '#ef4444'
+          : kind === 'gym'
+          ? '#10b981'
+          : '#f59e0b';
+      return {
+        id: `shop_${b.id}`,
+        nameAr: b.nameAr,
+        nameEn: b.nameEn,
+        districtId: b.districtId,
+        kind,
+        x: b.x,
+        z: b.z,
+        roadStop: { x: b.x, z: b.z, nodeId: 'auto' },
+        color,
+        subtitleAr: b.descAr,
+        subtitleEn: b.descEn,
+      };
+    });
+    const atms: UnifiedPin[] = ATM_LOCATIONS.map((a) => ({
+      id: `atm_${a.id}`,
+      nameAr: a.nameAr,
+      nameEn: a.nameEn,
+      districtId: a.districtId,
+      kind: 'atm',
+      x: a.x,
+      z: a.z,
+      roadStop: { x: a.x, z: a.z, nodeId: 'auto' },
+      color: '#22d3ee',
+      subtitleAr: a.acceptsDeposit ? 'ATM سحب وإيداع' : 'ATM سحب نقدي',
+      subtitleEn: a.acceptsDeposit ? 'ATM Cash In/Out' : 'ATM Withdraw',
     }));
     const props: UnifiedPin[] = PROPERTY_CATALOG.map((p) => {
       const owned = ownedProperties.includes(p.id);
@@ -128,15 +169,22 @@ export function CityMapModal({
         subtitleEn: owned ? 'Owned Property' : `${p.priceEgp.toLocaleString()} EGP`,
       };
     });
-    return [...landmarks, ...shops, ...props];
+    return [...landmarks, ...shops, ...atms, ...props];
   }, [ownedProperties]);
 
   const filteredPins = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allPins.filter((pin) => {
-      if (catFilter === 'landmarks' && pin.kind !== 'landmark') return false;
-      if (catFilter === 'shops' && pin.kind !== 'shop') return false;
-      if (catFilter === 'properties' && pin.kind !== 'property') return false;
+      if (catFilter !== 'all') {
+        if (catFilter === 'landmarks' && pin.kind !== 'landmark') return false;
+        if (catFilter === 'banks' && pin.kind !== 'bank') return false;
+        if (catFilter === 'atms' && pin.kind !== 'atm') return false;
+        if (catFilter === 'police' && pin.kind !== 'police') return false;
+        if (catFilter === 'health' && pin.kind !== 'health') return false;
+        if (catFilter === 'gyms' && pin.kind !== 'gym') return false;
+        if (catFilter === 'shops' && pin.kind !== 'shop') return false;
+        if (catFilter === 'properties' && pin.kind !== 'property') return false;
+      }
       if (!q) return true;
       return (
         pin.nameAr.toLowerCase().includes(q) ||
@@ -212,8 +260,8 @@ export function CityMapModal({
                     ? 'تاكسي الإسماعيلية والخريطة (5 ج.م / كم)'
                     : 'Ismailia Taxi & Map (5 EGP / km)'
                   : isRtl
-                  ? 'خريطة مدينة الإسماعيلية (640م × 640م)'
-                  : 'Ismailia City Map (640m × 640m)'}
+                  ? 'خريطة مدينة الإسماعيلية (1,040م × 1,040م)'
+                  : 'Ismailia City Map (1,040m × 1,040m)'}
               </h2>
               <div className="text-[10px] text-[#93c5fd] truncate">
                 {isRtl ? 'موقعك الحالي: ' : 'Current district: '}
@@ -376,16 +424,17 @@ export function CityMapModal({
                       }}
                       className="cursor-pointer"
                     >
-                      {pin.kind === 'property' ? (
+                      {pin.kind === 'property' || pin.kind === 'atm' ? (
                         <rect
                           x={pt.x - r}
                           y={pt.y - r}
                           width={r * 2}
                           height={r * 2}
-                          rx="1.5"
+                          rx={pin.kind === 'atm' ? '0.8' : '1.5'}
                           fill={pin.color}
                           stroke={isSel ? '#ffffff' : '#0a1628'}
                           strokeWidth={isSel ? 2 : 1}
+                          transform={pin.kind === 'atm' ? `rotate(45 ${pt.x} ${pt.y})` : undefined}
                         />
                       ) : (
                         <circle
@@ -610,20 +659,25 @@ export function CityMapModal({
                   className="w-full ps-8 pe-3 py-1.5 rounded-lg bg-[#0d1f35] border border-white/15 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#38bdf8]"
                 />
               </div>
-              <div className="grid grid-cols-4 gap-1 text-[10px] font-bold">
+              <div className="flex gap-1 overflow-x-auto no-scrollbar text-[10px] font-bold pb-0.5">
                 {(
                   [
                     { id: 'all', labelAr: 'الكل', labelEn: 'All', Icon: MapPin },
-                    { id: 'landmarks', labelAr: 'معالم', labelEn: 'City', Icon: Landmark },
+                    { id: 'banks', labelAr: 'بنوك', labelEn: 'Banks', Icon: Landmark },
+                    { id: 'atms', labelAr: 'ATM', labelEn: 'ATMs', Icon: CreditCard },
+                    { id: 'police', labelAr: 'طوارئ', labelEn: 'Police', Icon: Shield },
+                    { id: 'health', labelAr: 'صحة', labelEn: 'Health', Icon: Stethoscope },
+                    { id: 'gyms', labelAr: 'جيم', labelEn: 'Gyms', Icon: Dumbbell },
                     { id: 'shops', labelAr: 'محلات', labelEn: 'Shops', Icon: Store },
                     { id: 'properties', labelAr: 'عقارات', labelEn: 'Props', Icon: Home },
+                    { id: 'landmarks', labelAr: 'معالم', labelEn: 'City', Icon: Landmark },
                   ] as const
                 ).map(({ id, labelAr, labelEn, Icon }) => (
                   <button
                     key={id}
                     type="button"
                     onClick={() => setCatFilter(id)}
-                    className={`py-1 rounded-lg flex items-center justify-center gap-1 cursor-pointer border ${
+                    className={`px-2 py-1 rounded-lg flex items-center justify-center gap-1 cursor-pointer border whitespace-nowrap shrink-0 ${
                       catFilter === id
                         ? 'bg-[#38bdf8] text-[#0a1628] border-[#38bdf8]'
                         : 'bg-[#0f2238] text-[#cbd5e1] border-white/10'

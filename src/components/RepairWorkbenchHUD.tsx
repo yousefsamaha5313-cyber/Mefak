@@ -19,6 +19,9 @@ import {
   ZoomIn,
   ZoomOut,
   Crosshair,
+  Package,
+  CornerDownLeft,
+  Grip,
 } from 'lucide-react';
 import { t } from '../data/i18n';
 import { isRadioReassembled } from '../data/repairs';
@@ -35,6 +38,7 @@ import {
   ToolTutorialId,
 } from '../types';
 import { MULTIMETER_MODES } from '../game/multimeter3D';
+import { HandheldToolTelemetry, TOOL_SLOTS } from '../game/handTools3D';
 
 interface RepairWorkbenchHUDProps {
   lang: Language;
@@ -64,6 +68,13 @@ interface RepairWorkbenchHUDProps {
   onTestPower: () => void;
   onCompleteJob: () => void;
   onOpenTutorial?: (toolId?: ToolTutorialId) => void;
+  handToolTel?: HandheldToolTelemetry | null;
+  onTwistStart?: (dir: -1 | 1) => void;
+  onTwistStop?: () => void;
+  onToggleSqueeze?: () => void;
+  onManualAction?: () => void;
+  onPutBackTool?: () => void;
+  onPickUpTray?: () => void;
   onExit: () => void;
 }
 
@@ -114,6 +125,13 @@ export function RepairWorkbenchHUD({
   onTestPower,
   onCompleteJob,
   onOpenTutorial,
+  handToolTel,
+  onTwistStart,
+  onTwistStop,
+  onToggleSqueeze,
+  onManualAction,
+  onPutBackTool,
+  onPickUpTray,
   onExit,
 }: RepairWorkbenchHUDProps) {
   const isRtl = lang === 'ar-eg';
@@ -425,11 +443,165 @@ export function RepairWorkbenchHUD({
         </div>
       </div>
 
-      {/* Hover Part Label */}
-      <div className="flex justify-center">
+      {/* Hover Part Label + Active Handheld Tool Manual Control Bar */}
+      <div className="flex flex-col items-center gap-1.5">
         {hoveredPart && (
           <div className="bg-[#0a1628]/92 border border-[#f5a623]/60 rounded-lg px-3.5 py-1 text-xs font-bold text-[#fef3c7]">
             {isRtl ? PART_NAMES[hoveredPart].ar : PART_NAMES[hoveredPart].en}
+          </div>
+        )}
+
+        {handToolTel?.heldTool && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 bg-[#0a1628]/94 border-2 border-[#f5a623]/70 rounded-2xl px-3 py-1.5 shadow-xl max-w-[96vw]">
+            <div className="flex flex-col leading-tight px-1 max-w-[230px]">
+              <span className="text-[11px] font-extrabold text-[#fbbf24]">
+                {isRtl
+                  ? TOOL_SLOTS[handToolTel.heldTool].labelAr
+                  : TOOL_SLOTS[handToolTel.heldTool].labelEn}
+              </span>
+              <span className="text-[10px] text-[#e2e8f0] leading-snug">
+                {isRtl ? handToolTel.hintAr : handToolTel.hintEn}
+              </span>
+            </div>
+
+            {(handToolTel.heldTool === 'screwdriver' || handToolTel.heldTool === 'flathead') && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onPointerDown={() => onTwistStart?.(-1)}
+                  onPointerUp={() => onTwistStop?.()}
+                  onPointerLeave={() => onTwistStop?.()}
+                  onPointerCancel={() => onTwistStop?.()}
+                  disabled={!handToolTel.alignedPart?.startsWith('screw_')}
+                  className={`min-h-[42px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-extrabold border-2 select-none touch-none cursor-pointer ${
+                    handToolTel.alignedPart?.startsWith('screw_')
+                      ? 'bg-[#0ea5e9] active:bg-[#0284c7] text-white border-[#7dd3fc]'
+                      : 'bg-[#1e293b] text-[#64748b] border-white/10 cursor-not-allowed'
+                  }`}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>{isRtl ? 'فك' : 'Loosen'}</span>
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => onTwistStart?.(1)}
+                  onPointerUp={() => onTwistStop?.()}
+                  onPointerLeave={() => onTwistStop?.()}
+                  onPointerCancel={() => onTwistStop?.()}
+                  disabled={!handToolTel.alignedPart?.startsWith('screw_')}
+                  className={`min-h-[42px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-extrabold border-2 select-none touch-none cursor-pointer ${
+                    handToolTel.alignedPart?.startsWith('screw_')
+                      ? 'bg-[#f59e0b] active:bg-[#d97706] text-[#0a1628] border-[#fde68a]'
+                      : 'bg-[#1e293b] text-[#64748b] border-white/10 cursor-not-allowed'
+                  }`}
+                >
+                  <RotateCw className="w-4 h-4" />
+                  <span>{isRtl ? 'ربط' : 'Tighten'}</span>
+                </button>
+                {handToolTel.alignedPart?.startsWith('screw_') && (
+                  <div className="flex flex-col items-center min-w-[68px]">
+                    <span className="font-num text-[10px] font-bold text-[#fde68a]">
+                      {Math.round(handToolTel.progress * 100)}%
+                    </span>
+                    <div className="w-16 h-2 rounded-full bg-white/15 overflow-hidden">
+                      <div
+                        className="h-full bg-[#38bdf8] transition-all duration-75"
+                        style={{ width: `${Math.round(handToolTel.progress * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(handToolTel.heldTool === 'pliers' || handToolTel.heldTool === 'tweezers') && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleSqueeze?.()}
+                  className={`min-h-[42px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-extrabold border-2 cursor-pointer ${
+                    handToolTel.jawsClosed
+                      ? 'bg-[#eab308] text-[#0a1628] border-[#fef08a]'
+                      : 'bg-[#163056] text-[#e0f2fe] border-[#38bdf8]/60'
+                  }`}
+                >
+                  <Grip className="w-4 h-4" />
+                  <span>
+                    {handToolTel.jawsClosed
+                      ? isRtl
+                        ? 'افتح الفك'
+                        : 'Open'
+                      : isRtl
+                      ? 'اقفل الفك'
+                      : 'Grip'}
+                  </span>
+                </button>
+                {handToolTel.alignedPart &&
+                  (handToolTel.actionKind === 'grip_wire' || handToolTel.actionKind === 'pinch_part') && (
+                    <button
+                      type="button"
+                      onClick={() => onManualAction?.()}
+                      className="min-h-[42px] px-3 rounded-xl bg-[#16a34a] hover:bg-[#22c55e] text-white border-2 border-[#86efac] text-xs font-extrabold cursor-pointer"
+                    >
+                      {isRtl ? 'اسحب / ركّب' : 'Pull / Fit'}
+                    </button>
+                  )}
+              </div>
+            )}
+
+            {handToolTel.heldTool === 'soldering' && (
+              <div className="flex items-center gap-2 px-2 py-1 rounded-xl bg-[#1f2937] border border-[#f97316]/50">
+                <Flame
+                  className={`w-4 h-4 ${
+                    handToolTel.progress > 0.05 ? 'text-[#fb923c]' : 'text-[#94a3b8]'
+                  }`}
+                />
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-bold text-[#fed7aa]">
+                    {isRtl ? 'حرارة اللحام' : 'Solder Heat'}{' '}
+                    <span className="font-num">{Math.round(handToolTel.progress * 100)}%</span>
+                  </span>
+                  <div className="w-24 h-2 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full bg-[#f97316] transition-all duration-75"
+                      style={{ width: `${Math.round(handToolTel.progress * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {handToolTel.heldTool === 'spare_cap' && (
+              <button
+                type="button"
+                onClick={() => onManualAction?.()}
+                disabled={handToolTel.alignedPart !== 'capacitor'}
+                className={`min-h-[42px] px-3.5 rounded-xl text-xs font-extrabold border-2 cursor-pointer ${
+                  handToolTel.alignedPart === 'capacitor'
+                    ? 'bg-[#16a34a] text-white border-[#86efac]'
+                    : 'bg-[#1e293b] text-[#64748b] border-white/10 cursor-not-allowed'
+                }`}
+              >
+                {isRtl ? 'ركّب المكثف' : 'Place Cap'}
+              </button>
+            )}
+
+            {handToolTel.heldTool === 'parts_tray' && (
+              <div className="px-2.5 py-1 rounded-xl bg-[#142742] border border-white/15 text-[11px] font-bold text-[#e2e8f0] font-num">
+                {isRtl
+                  ? `مسامير: ${handToolTel.screwsInTray}/4${handToolTel.spareCapInTray ? ' • مكثف ✓' : ''}`
+                  : `Screws: ${handToolTel.screwsInTray}/4${handToolTel.spareCapInTray ? ' • Cap ✓' : ''}`}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onPutBackTool?.()}
+              className="min-h-[42px] px-3 rounded-xl bg-[#334155] hover:bg-[#475569] text-[#f8fafc] border border-white/20 flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+            >
+              <CornerDownLeft className="w-3.5 h-3.5" />
+              <span>{isRtl ? 'رجّع العدة' : 'Put Back'}</span>
+            </button>
           </div>
         )}
       </div>
@@ -465,6 +637,25 @@ export function RepairWorkbenchHUD({
               </button>
             );
           })}
+          {onPickUpTray && (
+            <button
+              type="button"
+              onClick={onPickUpTray}
+              className={`min-h-[46px] px-3 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap border-2 ${
+                handToolTel?.heldTool === 'parts_tray'
+                  ? 'bg-[#f5a623] text-[#0a1628] border-[#fde047]'
+                  : 'bg-[#142742] text-[#cbd5e1] border-transparent hover:bg-[#1e3a61]'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>{isRtl ? 'العلبة' : 'Tray'}</span>
+              {handToolTel && handToolTel.screwsInTray > 0 && (
+                <span className={`font-num text-[10px] ${handToolTel.heldTool === 'parts_tray' ? 'text-[#0a1628]/80' : 'text-[#fbbf24]'}`}>
+                  {handToolTel.screwsInTray}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
